@@ -12,6 +12,8 @@ benchplugins=${datadir}/plugin-qualification-db/bench-plugins.json
 Name: plugin-qualification-db
 Description: The reader of the OpenMixer qualification store (base database and user layer); start-up only, never in a real-time path
 Version: @VERSION@
-Requires.private: sqlite3, libomx-domain
+# the interface the library implements, <plugin-hostd/pqdb.h>, is plugin-hostd-devel's (plugin-hostd#26)
+Requires: plugin-hostd
+Requires.private: sqlite3, omx-contract-domain
 Cflags: -I${includedir}
 Libs: -L${libdir} -lplugin-qualification-db

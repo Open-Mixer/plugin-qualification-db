@@ -3,17 +3,18 @@
 /* The writer of the qualification store (this repository's qualification store spec, sections 3, 5 and 6.1): a record to
  * rows, and put, delete and no-figures in a user or system layer, plus the records of one set into a base being built.
  *
- * The same writer as tools/qualification_db.py, row for row: the same description of a record (RECORD below, field by
- * field in the module's order, so the rows go in in the module's order and take the same ids), the same refusals by
+ * The same writer as tools/qualification_db.py, row for row: the same description of a record (RECORD, rendered from the module's by
+ * tools/gen-record-map.py, field by field in its order, so the rows go in in the module's order and take the same ids), the same refusals by
  * the same names, the same word columns checked against the same items of the installed domains. The parity test
  * (test/test_writer_parity.py) feeds both the same record sets and compares the layers.
  *
  * Never called from a real-time path: it allocates, reads files and takes locks. */
 #define _GNU_SOURCE
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
 #include "pqdb_internal.h"
+#include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
-#include <omxcontract/omx_domain.h>
+#include <omx-contract/domain.h>
 #include <sqlite3.h>
 
 #include <ctype.h>
@@ -52,6 +53,11 @@ static int refuse(pqdb_error *err, const char *name, const char *fmt, ...)
 }
 /* A PRE of an exported function that the caller can break: refused by name, never an abort */
 #define REFUSE_UNLESS_PRE(cond, err, name, ...) do { if (!(cond)) return refuse(err, name, __VA_ARGS__); } while (0)
+/* the answer of a helper that refuses or succeeds: 0, or W_REFUSED (its name is in err->code) */
+#define RET_POST_REFUSAL(expr) do { int rc_ = (expr); OMXC_POST(rc_ == 0 || rc_ == W_REFUSED); return rc_; } while (0)
+/* the answer of a function of the library: 0 or a status below it, and a refusal of the writer names itself in err->code */
+#define STATUS_OK(rc, err) ((rc) <= 0 && ((rc) != W_REFUSED || !(err) || (err)->code != NULL))
+#define RET_POST_STATUS(expr, err) do { int rc_ = (expr); OMXC_POST(STATUS_OK(rc_, err)); return rc_; } while (0)
 
 /* ===================================================================================================================
  * JSON: a document as Python's json.load reads it. Objects keep their keys in order, a repeated key keeps its first
@@ -97,28 +103,45 @@ static void jws(jparse *j)
     while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' || *j->p == '\n' || *j->p == '\r'))
         j->p++;
 }
+/** Four hex digits.
+ * PRE: p holds four readable bytes; out given.
+ * POST: 0 and *out their value (at most 0xFFFF), or -1 and *out untouched (a byte that is no hex digit). */
 static int hex4(const char *p, unsigned *out)
 {
     unsigned v = 0;
-    for (int i = 0; i < 4; i++) {
+    int ok = 1;
+    OMXC_PRE(p && out);
+    for (int i = 0; i < 4 && ok; i++) {
         char c = p[i];
         v <<= 4;
         if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
         else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
         else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
-        else return -1;
+        else ok = 0;
     }
-    *out = v;
-    return 0;
+    if (ok) {
+        OMXC_POST(v <= 0xFFFFu);
+        *out = v;
+    }
+    return ok ? 0 : -1;
 }
+/** The UTF-8 bytes of a code point.
+ * PRE: o has room for four bytes; cp is a code point (at most U+10FFFF) and no surrogate.
+ * POST: the count of bytes written, 1 to 4: one for an ASCII code point, and the shortest form for any other. */
 static size_t put_utf8(char *o, unsigned cp)
 {
-    if (cp < 0x80) { o[0] = (char)cp; return 1; }
-    if (cp < 0x800) { o[0] = (char)(0xC0 | (cp >> 6)); o[1] = (char)(0x80 | (cp & 0x3F)); return 2; }
-    if (cp < 0x10000) { o[0] = (char)(0xE0 | (cp >> 12)); o[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); o[2] = (char)(0x80 | (cp & 0x3F)); return 3; }
-    o[0] = (char)(0xF0 | (cp >> 18)); o[1] = (char)(0x80 | ((cp >> 12) & 0x3F)); o[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
-    o[3] = (char)(0x80 | (cp & 0x3F));
-    return 4;
+    size_t n;
+    OMXC_PRE(o && cp <= 0x10FFFFu && !(cp >= 0xD800u && cp <= 0xDFFFu));
+    if (cp < 0x80) { o[0] = (char)cp; n = 1; }
+    else if (cp < 0x800) { o[0] = (char)(0xC0 | (cp >> 6)); o[1] = (char)(0x80 | (cp & 0x3F)); n = 2; }
+    else if (cp < 0x10000) { o[0] = (char)(0xE0 | (cp >> 12)); o[1] = (char)(0x80 | ((cp >> 6) & 0x3F)); o[2] = (char)(0x80 | (cp & 0x3F)); n = 3; }
+    else {
+        o[0] = (char)(0xF0 | (cp >> 18)); o[1] = (char)(0x80 | ((cp >> 12) & 0x3F)); o[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        o[3] = (char)(0x80 | (cp & 0x3F));
+        n = 4;
+    }
+    OMXC_POST(n >= 1 && n <= 4 && (n == 1) == (cp < 0x80));
+    return n;
 }
 /* the length of the valid UTF-8 sequence at p (not NUL, not a surrogate, not overlong), or 0 */
 static size_t utf8_len(const unsigned char *p, const unsigned char *end)
@@ -459,319 +482,18 @@ struct node {
 #define ARRAY(...) (&(const node){ .kind = N_ARR, __VA_ARGS__ })
 #define MAP(...) (&(const node){ .kind = N_MAP, __VA_ARGS__ })
 
-#define REASONS(parent_col) ARRAY(.table = "reason", .by = BY("record_id", "record_id", parent_col, "ord"), .always = 1, .req = 1, \
-    .item = OBJ(0, { "dimension", L("reason", "dimension", 't') }, { "rating", L("reason", "rating", 't') }, \
-                { "code", L("reason", "code", 't') }, \
-                { "params", MAP(.table = "reason_param", .by = BY("reason_id", "reason_id"), .always = 1, .req = 1) }))
-
-#define TIER(name) ARRAY(.table = "tier", .by = BY_RECORD, .noord = 1, .single = 1, .ccol = "tier", .ctext = name, \
-    .item = OBJ(0, { "host", L("tier", "host", 't') }, { "measured", L("tier", "measured", 'b') }, \
-                { "qualified", L("tier", "qualified", 'b') }, { "rating", L("tier", "rating", 't') }, \
-                { "deciding", O("tier", "deciding", 't') }, { "runsAlone", O("tier", "runs_alone", 'b') }))
-
-static const node CELL = { .kind = N_OBJ, .fields = FIELDS(
-    { "rate", L("cell", "rate", 'i') },
-    { "quantum", L("cell", "quantum", 'i') },
-    { "outcome", L("cell", "outcome", 't') },
-    { "latencyMs", O("cell", "latency_ms", 'r') },
-    { "latency", OBJ(0, { "declaredFrames", O("cell", "latency_declared_frames", 'i') },
-                        { "measuredFrames", O("cell", "latency_measured_frames", 'i') },
-                        { "code", O("cell", "latency_code", 't') },
-                        { "unmeasuredReason", O("cell", "latency_unmeasured_reason", 't') }) },
-    { "cost", OBJ(0,
-        { "median", O("cell", "cost_median", 'r') },
-        { "percentile", OBJ(0, { "p", O("cell", "cost_percentile_p", 'i') }, { "value", O("cell", "cost_percentile_value", 'r') }) },
-        { "blocks", O("cell", "cost_blocks", 'i') },
-        { "warmupBlocks", O("cell", "cost_warmup_blocks", 'i') },
-        { "voices", OBJ(0, { "basis", O("cell", "voices_basis", 't') }, { "capacity", O("cell", "voices_capacity", 'i') },
-                           { "held", O("cell", "voices_held", 'i') }) },
-        { "voiceCurve", ARRAY(.table = "cell_voice_point", .by = BY("record_id", "record_id", "cell_ord", "ord"),
-            .item = OBJ(0, { "held", L("cell_voice_point", "held", 'i') }, { "median", L("cell_voice_point", "median", 'r') },
-                           { "percentile", OBJ(1, { "p", L("cell_voice_point", "percentile_p", 'i') },
-                                                  { "value", L("cell_voice_point", "percentile_value", 'r') }) })) }) },
-    { "memory", OBJ(0,
-        { "afterInstantiateKb", O("cell", "mem_after_instantiate_kb", 'i') },
-        { "afterActivateKb", O("cell", "mem_after_activate_kb", 'i') },
-        { "atRestKb", O("cell", "mem_at_rest_kb", 'i') },
-        { "secondInstanceKb", O("cell", "mem_second_instance_kb", 'i') },
-        { "firstInstanceKb", O("cell", "mem_first_instance_kb", 'i') },
-        { "perInstanceKb", O("cell", "mem_per_instance_kb", 'i') },
-        { "notesHeldKb", O("cell", "mem_notes_held_kb", 'i') },
-        { "basis", O("cell", "mem_basis", 't') },
-        { "unmeasuredReason", O("cell", "mem_unmeasured_reason", 't') },
-        { "unmeasuredDetail", SENTENCE }) },
-    { "memoryLimit", OBJ(0, { "bytes", O("cell", "mem_limit_bytes", 'i') }, { "mechanism", O("cell", "mem_limit_mechanism", 't') }) },
-    { "rtSafety", OBJ(0,
-        { "interposer", L("cell", "rt_interposer", 'b') },
-        { "swept", L("cell", "rt_swept", 'b') },
-        { "sweepApplicable", L("cell", "rt_sweep_applicable", 'b') },
-        { "blocks", L("cell", "rt_blocks", 'i') },
-        { "allocations", O("cell", "rt_allocations", 'i') },
-        { "locks", O("cell", "rt_locks", 'i') },
-        { "syscalls", O("cell", "rt_syscalls", 'i') },
-        { "threadViolations", O("cell", "rt_thread_violations", 'i') },
-        { "processErrors", O("cell", "rt_process_errors", 'i') },
-        { "ownThreads", O("cell", "rt_own_threads", 'i') },
-        { "otherThreads", OBJ(0, { "allocations", O("cell", "rt_other_allocations", 'i') }, { "locks", O("cell", "rt_other_locks", 'i') },
-                                 { "syscalls", O("cell", "rt_other_syscalls", 'i') }) },
-        { "events", ARRAY(.table = "cell_event", .item = L("cell_event", "event", 't'),
-                          .by = BY("record_id", "record_id", "cell_ord", "ord"), .always = 1, .ftab = "cell", .fcol = "rt_events") }) },
-    { "noteSweep", OBJ(0,
-        { "applicable", O("cell", "note_sweep_applicable", 'b') },
-        { "dialect", O("cell", "note_sweep_dialect", 't') },
-        { "allocations", O("cell", "note_sweep_allocations", 'i') },
-        { "locks", O("cell", "note_sweep_locks", 'i') },
-        { "syscalls", O("cell", "note_sweep_syscalls", 'i') }) }) };
-
-#define R "record"
-static const node *const RECORD = OBJ(1,
-    { "schema", L(R, "schema", 't') },
-    { "plugin", OBJ(1, { "format", L("plugin", "format", 't') }, { "id", L("plugin", "uri", 't') }, { "name", O(R, "plugin_name", 't') }) },
-    { "binary", OBJ(1,
-        { "path", L(R, "binary_path", 't') },
-        { "sha256", L("plugin", "sha256", 't') },
-        { "files", ARRAY(.table = "record_file", .by = BY_RECORD, .always = 1, .req = 1,
-            .item = OBJ(0, { "path", L("record_file", "path", 't') }, { "sha256", L("record_file", "sha256", 't') },
-                           { "scheme", (&(const node){ .kind = N_LEAF, .table = "record_file", .col = "scheme", .vk = 't', .schemes = 1 }) })) },
-        { "layout", OBJ(0, { "scheme", L(R, "layout_scheme", 't') }, { "sha256", L(R, "layout_sha256", 't') }) },
-        { "unpinnable", (&(const node){ .kind = N_PRESENT, .table = R, .col = "unpinnable" }) }) },
-    { "hostExtensions", ARRAY(.table = "record_extension", .item = L("record_extension", "extension", 't'), .by = BY_RECORD,
-                              .always = 1, .ftab = R, .fcol = "host_extensions") },
-    { "testedVersion", O(R, "tested_version", 't') },
-    { "measuredAt", L(R, "measured_at", 't') },
-    { "latencyLineMs", O(R, "latency_line_ms", 'r') },
-    { "rules", O(R, "rules", 't') },
-    { "history", ARRAY(.table = "record_history", .by = BY_RECORD, .item = OBJ(0,
-        { "hostClass", L("record_history", "host_class", 't') },
-        { "file", L("record_history", "file", 't') },
-        { "at", L("record_history", "at", 't') },
-        { "key", OBJ(0, { "uri", L("record_history", "key_uri", 't') }, { "digest", L("record_history", "key_digest", 't') }) },
-        { "found", L("record_history", "found", 'b') },
-        { "windows", OBJ(0, { "solo", L("record_history", "windows_solo", 'i') }, { "grouped", L("record_history", "windows_grouped", 'i') }) },
-        { "summary", OBJ(0, { "crashed", L("record_history", "summary_crashed", 'b') },
-                            { "raisesXruns", L("record_history", "summary_raises_xruns", 'b') }) },
-        { "unknownKeys", MAP(.table = "history_unknown_key", .by = BY("record_id", "record_id", "history_ord", "ord"),
-                             .ftab = "record_history", .fcol = "unknown_keys", .text = 1, .ca = "name", .cb = "value") },
-        { "verdicts", ARRAY(.table = "history_verdict", .by = BY("record_id", "record_id", "history_ord", "ord"), .always = 1, .req = 1,
-            .item = OBJ(0,
-                { "host", L("history_verdict", "host", 't') },
-                { "measured", (&(const node){ .kind = N_LEAF, .req = 1, .table = "history_verdict", .col = "measured", .vk = 't', .nullable = 1 }) },
-                { "adjusted", (&(const node){ .kind = N_LEAF, .req = 1, .table = "history_verdict", .col = "adjusted", .vk = 't', .nullable = 1 }) },
-                { "move", L("history_verdict", "move", 't') },
-                { "reason", L("history_verdict", "reason", 't') },
-                { "blockedBy", ARRAY(.table = "history_blocked", .item = L("history_blocked", "code", 't'),
-                                     .by = BY("record_id", "record_id", "history_ord", "history_ord", "verdict_ord", "ord"),
-                                     .always = 1, .ftab = "history_verdict", .fcol = "blocked_by") })) })) },
-    { "run", OBJ(1,
-        { "id", L(R, "run_id", 't') },
-        { "steps", ARRAY(.table = "run_step", .by = BY_RECORD, .always = 1, .req = 1, .item = OBJ(0,
-            { "step", L("run_step", "step", 't') },
-            { "result", L("run_step", "result", 't') },
-            { "code", O("run_step", "code", 't') },
-            { "detail", SENTENCE },
-            { "figures", OBJ(0, { "cpuPercent", O("run_step", "cpu_percent", 'r') }, { "latencyFrames", O("run_step", "latency_frames", 'i') },
-                                { "midiInputsLinked", O("run_step", "midi_inputs_linked", 'i') }, { "xruns", O("run_step", "xruns", 'i') }) },
-            { "pool", OBJ(0,
-                { "allocationsOn", O("run_step", "pool_allocations_on", 'i') },
-                { "locksOn", O("run_step", "pool_locks_on", 'i') },
-                { "syscallsOn", O("run_step", "pool_syscalls_on", 'i') },
-                { "tasksOnHelpers", O("run_step", "pool_tasks_on_helpers", 'i') },
-                { "dspLoadOff", O("run_step", "pool_dsp_load_off", 'r') },
-                { "dspLoadOn", O("run_step", "pool_dsp_load_on", 'r') },
-                { "xrunsOff", O("run_step", "pool_xruns_off", 'i') },
-                { "xrunsOn", O("run_step", "pool_xruns_on", 'i') }) })) }) },
-    { "tool", OBJ(1, { "runner", L(R, "tool_runner", 't') }, { "child", L(R, "tool_child", 't') }, { "interposer", O(R, "tool_interposer", 't') }) },
-    { "probe", OBJ(1,
-        { "file", L(R, "probe_file", 't') },
-        { "sha256", L(R, "probe_sha256", 't') },
-        { "bytes", L(R, "probe_bytes", 'i') },
-        { "protocol", OBJ(1, { "name", L(R, "probe_protocol", 't') }, { "version", L(R, "probe_protocol_version", 'i') }) },
-        { "reason", L(R, "probe_reason", 't') },
-        { "outcome", L(R, "probe_outcome", 't') },
-        { "complete", L(R, "probe_complete", 'b') },
-        { "meetsProtocol", L(R, "probe_meets_protocol", 'b') },
-        { "load", OBJ(1, { "loadavg1", L(R, "probe_loadavg1", 'r') }, { "cores", L(R, "probe_cores", 'i') }) },
-        { "machineClass", OBJ(1,
-            { "arch", L(R, "mc_arch", 't') }, { "family", L(R, "mc_family", 't') }, { "coreBand", L(R, "mc_core_band", 't') },
-            { "clockBand", L(R, "mc_clock_band", 't') }, { "preemptRt", L(R, "mc_preempt_rt", 'b') },
-            { "cstatesLimited", L(R, "mc_cstates_limited", 'b') }) },
-        { "ends", ARRAY(.table = "probe_end", .by = BY_RECORD, .item = OBJ(0,
-            { "step", L("probe_end", "step", 't') },
-            { "outcome", L("probe_end", "outcome", 't') },
-            { "exitStatus", O("probe_end", "exit_status", 'i') },
-            { "signal", O("probe_end", "signal", 't') })) }) },
-    { "verdicts", ARRAY(.table = "verdict", .by = BY_RECORD, .always = 1, .req = 1, .item = OBJ(0,
-        { "host", L("verdict", "host", 't') },
-        { "measured", L("verdict", "measured", 'b') },
-        { "rating", L("verdict", "rating", 't') },
-        { "qualified", L("verdict", "qualified", 'b') },
-        { "hosting", L("verdict", "hosting", 't') },
-        { "arm", L("verdict", "arm", 't') },
-        { "deciding", O("verdict", "deciding", 't') },
-        { "reasons", REASONS("verdict_ord") })) },
-    { "cost", ARRAY(.table = "cost_entry", .by = BY_RECORD, .always = 1, .req = 1, .item = OBJ(0,
-        { "host", L("cost_entry", "host", 't') },
-        { "rate", L("cost_entry", "rate", 'i') },
-        { "quantum", L("cost_entry", "quantum", 'i') },
-        { "voices", OBJ(0, { "basis", O("cost_entry", "voices_basis", 't') }, { "capacity", O("cost_entry", "voices_capacity", 'i') },
-                           { "held", O("cost_entry", "voices_held", 'i') }) },
-        { "reasons", REASONS("cost_ord") })) },
-    { "tiers", OBJ(1,
-        { "inProcess", TIER("inProcess") },
-        { "isolated", TIER("isolated") },
-        { "offeredOn", ARRAY(.table = "tier_offered", .item = L("tier_offered", "tier", 't'), .by = BY_RECORD, .always = 1, .req = 1) },
-        { "dimmed", SENTENCE }) },
-    { "measurements", OBJ(1,
-        { "grid", ARRAY(.table = "cell", .item = &CELL, .by = BY_RECORD, .always = 1, .req = 1) },
-        { "unmeasured", ARRAY(.table = "unmeasured", .by = BY_RECORD, .item = OBJ(0,
-            { "dimension", L("unmeasured", "dimension", 't') },
-            { "code", L("unmeasured", "code", 't') },
-            { "rate", L("unmeasured", "rate", 'i') },
-            { "quantum", L("unmeasured", "quantum", 'i') },
-            { "detail", SENTENCE })) },
-        { "behaviour", OBJ(0,
-            { "lifecycle", OBJ(1, { "cycles", L(R, "lifecycle_cycles", 'i') }, { "failed", L(R, "lifecycle_failed", 'i') },
-                                  { "instantiated", L(R, "lifecycle_instantiated", 'i') }) },
-            { "threads", OBJ(1, { "before", L(R, "threads_before", 'i') },
-                                { "afterFirstInstantiate", L(R, "threads_after_first_instantiate", 'i') },
-                                { "afterAllFreed", L(R, "threads_after_all_freed", 'i') }) },
-            { "features", OBJ(1, { "required", ARRAY(.table = "feature_required", .item = L("feature_required", "feature", 't'),
-                                                     .by = BY_RECORD, .always = 1, .req = 1) }) }) }) },
-    { "notMeasured", ARRAY(.table = "not_measured", .by = BY_RECORD, .always = 1, .req = 1, .item = OBJ(0,
-        { "dimension", L("not_measured", "dimension", 't') }, { "code", L("not_measured", "code", 't') })) },
-    { "adapter", OBJ(0,
-        { "admitted", L(R, "adapter_admitted", 'b') },
-        { "host", L(R, "adapter_host", 't') },
-        { "measured", L(R, "adapter_measured", 'b') },
-        { "code", O(R, "adapter_code", 't') },
-        { "measuredAt", O(R, "adapter_measured_at", 't') },
-        { "versions", MAP(.table = "record_version", .by = BY_RECORD, .text = 1, .ca = "name", .cb = "version", .ccol = "rejudged", .cint = 0) },
-        { "params", MAP(.table = "adapter_param", .by = BY_RECORD, .ftab = R, .fcol = "adapter_params", .fields = FIELDS(
-            { "content", O(R, "adapter_content", 't') }, { "loaded", O(R, "adapter_loaded", 't') },
-            { "refused", O(R, "adapter_refused", 't') }, { "problem", SENTENCE })) },
-        { "cells", ARRAY(.table = "adapter_cell", .by = BY_RECORD, .item = OBJ(0,
-            { "rate", L("adapter_cell", "rate", 'i') },
-            { "quantum", L("adapter_cell", "quantum", 'i') },
-            { "admitted", L("adapter_cell", "admitted", 'b') },
-            { "measured", L("adapter_cell", "measured", 'b') },
-            { "code", O("adapter_cell", "code", 't') },
-            { "params", MAP(.table = "adapter_cell_param", .by = BY("record_id", "record_id", "ord", "ord"),
-                            .ftab = "adapter_cell", .fcol = "params") })) }) },
-    { "memoryRun", OBJ(0,
-        { "measuredAt", L(R, "memory_run_measured_at", 't') },
-        { "runId", L(R, "memory_run_id", 't') },
-        { "tool", OBJ(1, { "runner", L(R, "memory_run_runner", 't') }, { "child", L(R, "memory_run_child", 't') }) },
-        { "cells", ARRAY(.table = "memory_run_cell", .by = BY_RECORD, .always = 1, .req = 1, .item = OBJ(0,
-            { "rate", L("memory_run_cell", "rate", 'i') },
-            { "quantum", L("memory_run_cell", "quantum", 'i') },
-            { "outcome", L("memory_run_cell", "outcome", 't') },
-            { "memoryLimit", OBJ(0, { "bytes", O("memory_run_cell", "mem_limit_bytes", 'i') },
-                                    { "mechanism", O("memory_run_cell", "mem_limit_mechanism", 't') }) })) }) },
-    { "rejudged", OBJ(0,
-        { "at", L(R, "rejudged_at", 't') },
-        { "by", L(R, "rejudged_by", 't') },
-        { "figures", OBJ(1,
-            { "measuredAt", L(R, "rejudged_measured_at", 't') },
-            { "runId", L(R, "rejudged_run_id", 't') },
-            { "tool", OBJ(1, { "runner", L(R, "rejudged_runner", 't') }, { "child", L(R, "rejudged_child", 't') },
-                             { "interposer", O(R, "rejudged_interposer", 't') }) },
-            { "adapter", OBJ(0, { "measuredAt", L(R, "rejudged_adapter_measured_at", 't') },
-                                { "versions", MAP(.table = "record_version", .by = BY_RECORD, .text = 1, .ca = "name", .cb = "version",
-                                                  .ccol = "rejudged", .cint = 1) }) },
-            { "memory", OBJ(0, { "measuredAt", L(R, "rejudged_memory_measured_at", 't') },
-                               { "tool", OBJ(1, { "runner", L(R, "rejudged_memory_runner", 't') },
-                                                { "child", L(R, "rejudged_memory_child", 't') }) }) }) },
-        { "owes", ARRAY(.table = "rejudged_owe", .by = BY_RECORD, .item = OBJ(0,
-            { "code", L("rejudged_owe", "code", 't') }, { "measurement", L("rejudged_owe", "measurement", 't') })) }) });
-#undef R
+/* RECORD itself: tools/gen-record-map.py renders tools/qualification_db.py's RECORD with the macros above; the header is
+ * generated and test/test_record_map.sh holds it equal to the module's, so a field is mapped in one place only */
+#include "pqdb_record_map.h"
 
 /* ===================================================================================================================
  * Words: the owner items of each word column (tools/qualification_db.py WORDS), resolved against the domains.
  * =================================================================================================================== */
 typedef struct { const char *dom, *item; } item_name;
-#define Q(n) { "qualification", "QUALIFICATION_" n }
 #define ITEMS(...) ((const item_name[]){ __VA_ARGS__, { NULL, NULL } })
-#define ADAPTER_PARTS Q("ADAPTER_HOSTS"), Q("ADAPTER_CODE_KINDS"), { "probe", "PROBE_SIGNALS" }
-#define HOSTING { "hosting", "HOSTING_*CODES" }
-#define PROBE_OUT { "probe", "PROBE_OUTCOMES" }, Q("MEMORY_BOUND_OUTCOMES")
-#define RATING Q("MEASUREMENT_VERDICT_RATINGS")
-#define DIM Q("MEASUREMENT_DIMENSIONS")
-#define PROFILE Q("HOST_PROFILES")
-#define PARAM_WORDS Q("REASON_PARAM_WORDS"), Q("MEASUREMENT_UNMEASURED_REASONS"), Q("MEMORY_LIMIT_MECHANISMS")
 typedef struct { const char *table, *col; const item_name *items; } word_col;
-static const word_col WORDS[] = {
-    { "plugin", "format", ITEMS({ "plugin-db", "PLUGIN_DB_ADDRESS_FORMATS" }) },
-    { "record_set", "host_class", ITEMS(Q("HOST_CLASSES")) },
-    { "record", "host_class", ITEMS(Q("HOST_CLASSES")) },
-    { "record_set", "tier", ITEMS(Q("SET_TIERS")) },
-    { "record_set", "host_profile", ITEMS(PROFILE) },
-    { "verdict", "host", ITEMS(PROFILE) },
-    { "no_figures", "format", ITEMS({ "plugin-db", "PLUGIN_DB_ADDRESS_FORMATS" }) },
-    { "no_figures", "host", ITEMS(PROFILE) },
-    { "no_figures", "reason", ITEMS(Q("NO_FIGURES_REASONS")) },
-    { "cost_entry", "host", ITEMS(PROFILE) },
-    { "tier", "host", ITEMS(PROFILE) },
-    { "record", "adapter_host", ITEMS(Q("ADAPTER_HOSTS")) },
-    { "history_verdict", "host", ITEMS(PROFILE) },
-    { "history_verdict", "measured", ITEMS(Q("PIN_VERDICTS")) },
-    { "history_verdict", "adjusted", ITEMS(Q("PIN_VERDICTS")) },
-    { "history_verdict", "move", ITEMS(Q("HISTORY_MOVES")) },
-    { "history_verdict", "reason", ITEMS(Q("HISTORY_REASONS")) },
-    { "set_setting", "key", ITEMS(Q("SYNC_SETTINGS")) },
-    { "record", "offer", ITEMS(Q("OFFERS")) },
-    { "record", "pkg_format", ITEMS(Q("PACKAGE_FORMATS")) },
-    { "record", "pkg_distro", ITEMS(Q("PACKAGE_DISTROS")) },
-    { "record", "pkg_arch", ITEMS(Q("PACKAGE_ARCHES")) },
-    { "record", "mc_arch", ITEMS({ "machine", "MACHINE_ARCHES" }) },
-    { "record", "mc_core_band", ITEMS({ "machine", "MACHINE_CORE_BANDS" }) },
-    { "record", "mc_clock_band", ITEMS({ "machine", "MACHINE_CLOCK_BANDS" }) },
-    { "record", "mc_family", ITEMS({ "machine", "MACHINE_FAMILIES" }) },
-    { "record", "probe_reason", ITEMS({ "probe", "PROBE_REASONS" }) },
-    { "record", "probe_outcome", ITEMS(PROBE_OUT) },
-    { "cell", "outcome", ITEMS(PROBE_OUT) },
-    { "probe_end", "outcome", ITEMS(PROBE_OUT) },
-    { "memory_run_cell", "outcome", ITEMS(PROBE_OUT) },
-    { "probe_end", "step", ITEMS({ "probe", "PROBE_STEPS" }) },
-    { "probe_end", "signal", ITEMS({ "probe", "PROBE_SIGNALS" }) },
-    { "record", "adapter_code", ITEMS(ADAPTER_PARTS) },
-    { "adapter_cell", "code", ITEMS(ADAPTER_PARTS) },
-    { "verdict", "rating", ITEMS(RATING) },
-    { "tier", "rating", ITEMS(RATING) },
-    { "reason", "rating", ITEMS(RATING) },
-    { "verdict", "hosting", ITEMS(Q("VERDICT_HOSTINGS")) },
-    { "tier_offered", "tier", ITEMS(Q("VERDICT_HOSTINGS")) },
-    { "verdict", "arm", ITEMS(Q("VERDICT_ARMS")) },
-    { "verdict", "deciding", ITEMS(HOSTING, PROBE_OUT, ADAPTER_PARTS) },
-    { "tier", "deciding", ITEMS(HOSTING, PROBE_OUT, ADAPTER_PARTS) },
-    { "reason", "code", ITEMS(HOSTING, PROBE_OUT, ADAPTER_PARTS) },
-    { "history_blocked", "code", ITEMS(Q("HISTORY_BLOCKERS"), HOSTING, PROBE_OUT, ADAPTER_PARTS) },
-    { "not_measured", "code", ITEMS(HOSTING) },
-    { "unmeasured", "code", ITEMS(HOSTING) },
-    { "cell", "latency_code", ITEMS(HOSTING) },
-    { "reason", "dimension", ITEMS(DIM) },
-    { "unmeasured", "dimension", ITEMS(DIM) },
-    { "not_measured", "dimension", ITEMS(DIM) },
-    { "reason_param", "name", ITEMS(Q("REASON_PARAMS")) },
-    { "adapter_param", "name", ITEMS(Q("REASON_PARAMS")) },
-    { "adapter_cell_param", "name", ITEMS(Q("REASON_PARAMS")) },
-    { "reason_param", "word", ITEMS(PARAM_WORDS) },
-    { "adapter_param", "word", ITEMS(PARAM_WORDS) },
-    { "adapter_cell_param", "word", ITEMS(PARAM_WORDS) },
-    { "tier", "tier", ITEMS(Q("RECORD_TIERS")) },
-    { "cell", "latency_unmeasured_reason", ITEMS(Q("MEASUREMENT_UNMEASURED_REASONS")) },
-    { "cell", "mem_unmeasured_reason", ITEMS(Q("MEASUREMENT_UNMEASURED_REASONS")) },
-    { "cell", "voices_basis", ITEMS(Q("MEASUREMENT_VOICE_BASES")) },
-    { "cost_entry", "voices_basis", ITEMS(Q("MEASUREMENT_VOICE_BASES")) },
-    { "cell", "mem_basis", ITEMS(Q("MEASUREMENT_VOICE_BASES")) },
-    { "cell", "mem_limit_mechanism", ITEMS(Q("MEMORY_LIMIT_MECHANISMS")) },
-    { "memory_run_cell", "mem_limit_mechanism", ITEMS(Q("MEMORY_LIMIT_MECHANISMS")) },
-    { "cell", "note_sweep_dialect", ITEMS(Q("NOTE_SWEEP_DIALECTS")) },
-    { "run_step", "step", ITEMS(Q("RUN_STEPS")) },
-    { "run_step", "result", ITEMS(Q("STEP_RESULTS"), PROBE_OUT) },
-    { "run_step", "code", ITEMS(Q("STEP_CODES")) },
-    { "rejudged_owe", "code", ITEMS(Q("REJUDGE_OWES")) },
-    { "rejudged_owe", "measurement", ITEMS(Q("REJUDGE_MEASUREMENTS")) },
-};
+/* WORDS: schema/word-columns.tsv as a C table, rendered by the Makefile (build/pqdb_words.h); the module reads the same file */
+#include "pqdb_words.h"
 #define NWORDS ((int)(sizeof WORDS / sizeof *WORDS))
 /* the domains the writer reads its words from, each a document <contractdir>/<domain>/<domain>.json */
 static const char *const DOMAINS[] = { "qualification", "machine", "probe", "plugin-db", "hosting" };
@@ -931,27 +653,39 @@ static int adapter_code(const colset *s, const char *word)
     return 0;
 }
 
+/** Whether a word is one of a word column's.
+ * PRE: c an open checker; w the index of a word column (0 to NWORDS - 1); word given.
+ * POST: 1 when the word is an item of the column (or an adapter code of one that takes them), else 0. */
 static int word_ok(const checker *c, int w, const char *word)
 {
-    const colset *s = &c->set[w];
-    if (in_item(s, NULL, word))
-        return 1;
-    return s->adapter && adapter_code(s, word);
+    const colset *s;
+    int ok;
+    OMXC_PRE(c && w >= 0 && w < NWORDS && word);
+    s = &c->set[w];
+    ok = in_item(s, NULL, word) || (s->adapter && adapter_code(s, word));
+    OMXC_POST(ok == 0 || ok == 1);
+    return ok;
 }
 
 /* the sorted item names of a column, comma-separated (Checker.describe) */
+/** The items of a word column, for a refusal's message.
+ * PRE: c an open checker; w the index of a word column; buf has room for n >= 1 bytes.
+ * POST: buf, NUL-terminated within n bytes, holding the column's item names sorted and comma-separated (cut at n). */
 static const char *describe(const checker *c, int w, char *buf, size_t n)
 {
-    const colset *s = &c->set[w];
+    const colset *s;
     const char *names[256];
     size_t o = 0;
     int k = 0;
+    OMXC_PRE(c && w >= 0 && w < NWORDS && buf && n >= 1);
+    s = &c->set[w];
     for (int i = 0; i < s->n && k < 256; i++)
         names[k++] = s->it[i].item;
     qsort(names, (size_t)k, sizeof *names, item_cmp);
     buf[0] = 0;
     for (int i = 0; i < k && o < n; i++)
         o += (size_t)snprintf(buf + o, n - o, "%s%s", i ? ", " : "", names[i]);
+    OMXC_POST(memchr(buf, 0, n) != NULL);
     return buf;
 }
 
@@ -1052,12 +786,17 @@ static row *scope_row(rscope *s, const char *table)
             return s->tab[i];
     return NULL;
 }
+/** A column of the row of a table in scope.
+ * PRE: em and s given; table the name of a table; v a column value.
+ * POST: 0 and the column set in the table's row, or W_REFUSED (internal: no such row in scope, or out-of-memory). */
 static int scope_set(emitter *em, rscope *s, colv v, const char *table)
 {
-    row *r = scope_row(s, table);
+    row *r;
+    OMXC_PRE(em && s && table);
+    r = scope_row(s, table);
     if (!r)
-        return refuse(em->err, "internal", "%s: no row of %s in scope for %s", em->label, table, v.name);
-    return row_set(r, v) == 0 ? 0 : em_oom(em);
+        RET_POST_REFUSAL(refuse(em->err, "internal", "%s: no row of %s in scope for %s", em->label, table, v.name));
+    RET_POST_REFUSAL(row_set(r, v) == 0 ? 0 : em_oom(em));
 }
 static void sub(char *out, size_t n, const char *path, const char *key)
 {
@@ -1074,9 +813,14 @@ static int type_ok(char k, const jv *v)
     default: return v->t == 's';
     }
 }
+/** The name of a leaf's kind, as the module's messages say it.
+ * PRE: none: k is a kind letter (b, i, r, t) or any other, which is text.
+ * POST: "bool", "int", "real" or "text", never NULL. */
 static const char *kind_name(char k)
 {
-    return k == 'b' ? "bool" : k == 'i' ? "int" : k == 'r' ? "real" : "text";
+    const char *name = k == 'b' ? "bool" : k == 'i' ? "int" : k == 'r' ? "real" : "text";
+    OMXC_POST(name && name[0]);
+    return name;
 }
 
 static int emit(emitter *em, const node *n, const jv *v, rscope *s, const char *path);
@@ -1248,21 +992,31 @@ static int emit(emitter *em, const node *n, const jv *v, rscope *s, const char *
     }
 }
 
-/* as_pinned: an entry of binary.files that holds pinDigest (an object) is held in its digest and scheme, and the key is
- * the binary entry's. Applied to the parsed document in place, as the module applies it to its copy. */
+/* the answer of as_pinned: 0, or -1 for memory; on 0 no entry of binary.files holds a pinDigest object */
+#define RET_POST_PINNED(expr) do { int rc_ = (expr); OMXC_POST(rc_ == 0 || rc_ == -1); \
+    if (rc_ == 0) { const jv *b_ = jget(rec, "binary"), *f_ = b_ ? jget(b_, "files") : NULL; \
+        for (int i_ = 0; f_ && f_->t == 'a' && i_ < f_->n; i_++) { const jv *pd_ = jget(&f_->a[i_], "pinDigest"); \
+            OMXC_POST(!(f_->a[i_].t == 'o' && pd_ && pd_->t == 'o')); } } \
+    return rc_; } while (0)
+/** as_pinned: an entry of binary.files that holds pinDigest (an object) is held in its digest and scheme, and the key is
+ * the binary entry's. Applied to the parsed document in place, as the module applies it to its copy.
+ * PRE: rec a parsed JSON value.
+ * POST: 0 and no entry of binary.files holds a pinDigest object, or -1 (out of memory: rec is then unfit to use). */
 static int as_pinned(jv *rec)
 {
-    jv *binary = jget(rec, "binary"), *files;
+    jv *binary, *files;
     int any = 0;
+    OMXC_PRE(rec);
+    binary = jget(rec, "binary");
     if (!binary || binary->t != 'o' || !(files = jget(binary, "files")) || files->t != 'a')
-        return 0;
+        RET_POST_PINNED(0);
     for (int i = 0; i < files->n; i++) {
         jv *pd = jget(&files->a[i], "pinDigest");
         if (files->a[i].t == 'o' && pd && pd->t == 'o')
             any = 1;
     }
     if (!any)
-        return 0;
+        RET_POST_PINNED(0);
     for (int i = 0; i < files->n; i++) {
         jv *e = &files->a[i], *pdp = jget(e, "pinDigest"), pd, sha, scheme, null = { .t = 'n' };
         if (e->t != 'o' || !pdp || pdp->t != 'o')
@@ -1270,70 +1024,134 @@ static int as_pinned(jv *rec)
         pd = *pdp;                              /* moved out before the key goes */
         memset(pdp, 0, sizeof *pdp);
         jdel(e, "pinDigest");
-        if (jget(&pd, "sha256") ? jcopy(jget(&pd, "sha256"), &sha) != 0 : (sha = null, 0)) { jfree(&pd); return -1; }
-        if (jget(&pd, "scheme") ? jcopy(jget(&pd, "scheme"), &scheme) != 0 : (scheme = null, 0)) { jfree(&pd); jfree(&sha); return -1; }
+        if (jget(&pd, "sha256") ? jcopy(jget(&pd, "sha256"), &sha) != 0 : (sha = null, 0)) { jfree(&pd); RET_POST_PINNED(-1); }
+        if (jget(&pd, "scheme") ? jcopy(jget(&pd, "scheme"), &scheme) != 0 : (scheme = null, 0)) { jfree(&pd); jfree(&sha); RET_POST_PINNED(-1); }
         jfree(&pd);
         if (jset(e, "sha256", &sha) != 0 || jset(e, "scheme", &scheme) != 0)
-            return -1;
+            RET_POST_PINNED(-1);
         if (jeq(jget(e, "path"), jget(binary, "path"))) {
             jv copy;
             if (jcopy(jget(e, "sha256"), &copy) != 0 || jset(binary, "sha256", &copy) != 0)
-                return -1;
+                RET_POST_PINNED(-1);
         }
     }
-    return 0;
+    RET_POST_PINNED(0);
 }
 
-/* check_binary (section 3.7): the path relative, the list ordered, unique and not empty, the binary one of its entries,
- * and the key the SHA-256 of that entry */
+/** check_binary (section 3.7): the path relative, the list ordered, unique and not empty, the binary one of its entries,
+ * and the key the SHA-256 of that entry.
+ * PRE: em given; binary the binary object of a record whose fields were mapped: path and sha256 texts, files an array
+ *      of objects with a path and a sha256 text each.
+ * POST: 0, or W_REFUSED (path-absolute, files-empty, files-duplicate, files-unordered, binary-not-in-files,
+ *       key-not-the-binary). */
 static int check_binary(emitter *em, const jv *binary)
 {
-    const char *path = jget(binary, "path")->s, *key = jget(binary, "sha256")->s;
-    const jv *files = jget(binary, "files"), *entry = NULL;
+    const char *path, *key;
+    const jv *files, *entry = NULL;
     char p[64];
+    OMXC_PRE(em && binary && jget(binary, "path") && jget(binary, "sha256") && jget(binary, "files"));
+    path = jget(binary, "path")->s;
+    key = jget(binary, "sha256")->s;
+    files = jget(binary, "files");
+    OMXC_PRE(path && key && files->t == 'a');
     if (path[0] == '/')
-        return em_refuse(em, "path-absolute", "binary.path", "'%s' is not relative to the item's install root", path);
+        RET_POST_REFUSAL(em_refuse(em, "path-absolute", "binary.path", "'%s' is not relative to the item's install root", path));
     if (!files->n)
-        return em_refuse(em, "files-empty", "binary.files", "the list holds no file");
+        RET_POST_REFUSAL(em_refuse(em, "files-empty", "binary.files", "the list holds no file"));
     for (int i = 0; i < files->n; i++)
         for (int k = 0; k < i; k++)
             if (strcmp(jget(&files->a[k], "path")->s, jget(&files->a[i], "path")->s) == 0) {
                 snprintf(p, sizeof p, "binary.files[%d].path", i);
-                return em_refuse(em, "files-duplicate", p, "'%s' is in the list twice", jget(&files->a[i], "path")->s);
+                RET_POST_REFUSAL(em_refuse(em, "files-duplicate", p, "'%s' is in the list twice", jget(&files->a[i], "path")->s));
             }
     for (int i = 1; i < files->n; i++) {
         const char *a = jget(&files->a[i - 1], "path")->s, *b = jget(&files->a[i], "path")->s;
         if (strcmp(a, b) > 0) {
             snprintf(p, sizeof p, "binary.files[%d].path", i);
-            return em_refuse(em, "files-unordered", p, "'%s' comes after '%s': the list is ascending by path, as bytes", b, a);
+            RET_POST_REFUSAL(em_refuse(em, "files-unordered", p, "'%s' comes after '%s': the list is ascending by path, as bytes", b, a));
         }
     }
     for (int i = 0; i < files->n && !entry; i++)
         if (strcmp(jget(&files->a[i], "path")->s, path) == 0)
             entry = &files->a[i];
     if (!entry)
-        return em_refuse(em, "binary-not-in-files", "binary.path", "'%s' is no entry of binary.files", path);
+        RET_POST_REFUSAL(em_refuse(em, "binary-not-in-files", "binary.path", "'%s' is no entry of binary.files", path));
     if (strcmp(jget(entry, "sha256")->s, key) != 0)
-        return em_refuse(em, "key-not-the-binary", "binary.sha256", "%s is not the SHA-256 of the entry '%s' (%s)", key, path,
-                         jget(entry, "sha256")->s);
-    return 0;
+        RET_POST_REFUSAL(em_refuse(em, "key-not-the-binary", "binary.sha256", "%s is not the SHA-256 of the entry '%s' (%s)", key, path,
+                         jget(entry, "sha256")->s));
+    RET_POST_REFUSAL(0);
 }
 
-/* parse_record: a record's value to its rows; `s` holds the record and plugin rows and the kids */
+/** Whether a member of `o` holds a text: present, a string, not empty.
+ * PRE: key given; o an object or NULL (no member).
+ * POST: 1 when o's member `key` is a non-empty string, else 0. */
+static int has_text(const jv *o, const char *key)
+{
+    OMXC_PRE(key && (!o || o->t == 'o'));
+    const jv *v = o ? jget(o, key) : NULL;
+    int yes = v && v->t == 's' && v->s && *v->s;
+    OMXC_POST(yes == 0 || yes == 1);
+    return yes;
+}
+
+/** check_crash (section 3.12): a verdict that says a crash made the plugin unsuitable (deciding probe.crashed) is
+ * verified by the record's crash block, which names the step it died in and the command that replays it; only a record
+ * whose probe crashed has one. A record of the law before (a crash judged unknown) claims no crash verdict and is taken.
+ * The same rules, in the same order and by the same names, as tools/qualification_db.py's check_crash.
+ * PRE: em given; rec a record object whose fields were mapped.
+ * POST: 0, or W_REFUSED (crash-not-crashed naming crash; field-absent naming crash, crash.step or crash.reproducer). */
+static int check_crash(emitter *em, const jv *rec)
+{
+    static const char CRASHED[] = "probe.crashed";
+    const jv *probe, *outcome, *crash, *verdicts;
+    int claims = 0, crashed;
+    OMXC_PRE(em && rec && rec->t == 'o');
+    probe = jget(rec, "probe");
+    outcome = probe && probe->t == 'o' ? jget(probe, "outcome") : NULL;
+    crashed = outcome && outcome->t == 's' && strcmp(outcome->s, CRASHED) == 0;
+    crash = jget(rec, "crash");
+    if (crash && crash->t == 'n')
+        crash = NULL;
+    verdicts = jget(rec, "verdicts");
+    for (int i = 0; verdicts && verdicts->t == 'a' && i < verdicts->n && !claims; i++) {
+        const jv *d = jget(&verdicts->a[i], "deciding"), *r = jget(&verdicts->a[i], "rating");
+        claims = d && d->t == 's' && strcmp(d->s, CRASHED) == 0 && r && r->t == 's' && strcmp(r->s, "unsuitable") == 0;
+    }
+    if (crash && !crashed)
+        RET_POST_REFUSAL(em_refuse(em, "crash-not-crashed", "crash", "a crash block on a record whose probe ended %s",
+                                   outcome && outcome->t == 's' ? outcome->s : "None"));
+    if (claims && !(crash && crash->t == 'o'))
+        RET_POST_REFUSAL(em_refuse(em, "field-absent", "crash", "a verdict decided by probe.crashed is verified by the record's crash block"));
+    if (crash && crash->t == 'o') {
+        if (!has_text(crash, "step"))
+            RET_POST_REFUSAL(em_refuse(em, "field-absent", "crash.step", "a crash names the step it died in and the command that replays it"));
+        if (!has_text(crash, "reproducer"))
+            RET_POST_REFUSAL(em_refuse(em, "field-absent", "crash.reproducer", "a crash names the step it died in and the command that replays it"));
+    }
+    RET_POST_REFUSAL(0);
+}
+
+/** parse_record: a record's value to its rows, refusing by name: section 3.5 (words, fields), section 3.7 (the binary)
+ * and section 3.12 (a crash record verifies itself), as tools/qualification_db.py's parse_record.
+ * PRE: em, rec and s given; s holds the record and plugin rows (tab[0], tab[1]) and the kids.
+ * POST: 0 with s holding the record's rows, or W_REFUSED with em's error naming the rule (out-of-memory among them). */
 static int parse_record(emitter *em, jv *rec, rscope *s)
 {
     const colv *hx, *fmt;
+    OMXC_PRE(em && rec && s && s->ntab >= 2);
     if (rec->t == 'o' && as_pinned(rec) != 0)
-        return em_oom(em);
+        RET_POST_REFUSAL(em_oom(em));
     if (em_obj(em, RECORD, rec, s, "") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     if (strcmp(jget(rec, "schema")->s, RECORD_SCHEMA) != 0)
-        return em_refuse(em, "field-unmapped", "schema", "expected %s", RECORD_SCHEMA);
+        RET_POST_REFUSAL(em_refuse(em, "field-unmapped", "schema", "expected %s", RECORD_SCHEMA));
     fmt = row_get(s->tab[1], "format");
     hx = row_get(s->tab[0], "host_extensions");
     if (strcmp(fmt->s, "clap") != 0 && hx)
-        return em_refuse(em, "field-unmapped", "hostExtensions", "no column holds this field of a %s record", fmt->s);
-    return check_binary(em, jget(rec, "binary"));
+        RET_POST_REFUSAL(em_refuse(em, "field-unmapped", "hostExtensions", "no column holds this field of a %s record", fmt->s));
+    if (check_binary(em, jget(rec, "binary")) != 0)
+        RET_POST_REFUSAL(W_REFUSED);
+    RET_POST_REFUSAL(check_crash(em, rec));
 }
 
 /* ===================================================================================================================
@@ -1485,20 +1303,25 @@ static int pkey(const char *name)
     return -1;
 }
 
+/** A row and its kids, into the layer, linked to the row above.
+ * PRE: w an open writer inside its transaction; r a row of a table; up the row above; label names the document.
+ * POST: 0 and the row and every kid inserted, or W_REFUSED (a refusal in err, the transaction to roll back). */
 static int insert_tree(sqlw *w, row *r, const parent *up, pqdb_error *err, const char *label)
 {
-    parent me = *up;
+    parent me;
     long long rowid;
     const colv *ord;
+    OMXC_PRE(w && w->db && r && r->table && up && label);
+    me = *up;
     for (const char *const *b = r->by; b && *b; b += 2) {
         int k = pkey(b[1]);
         if (k < 0)
-            return refuse(err, "internal", "%s: %s links to no key %s", label, r->table, b[1]);
+            RET_POST_REFUSAL(refuse(err, "internal", "%s: %s links to no key %s", label, r->table, b[1]));
         if (row_set(r, up->has[k] ? CI(b[0], up->v[k]) : CN(b[0])) != 0)
-            return refuse(err, "out-of-memory", "%s: out of memory", label);
+            RET_POST_REFUSAL(refuse(err, "out-of-memory", "%s: out of memory", label));
     }
     if (insert(w, r->table, r->c, r->nc, &rowid, err, label) != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     ord = row_get(r, "ord");
     me.has[1] = ord && ord->t == 'i';
     me.v[1] = me.has[1] ? ord->i : 0;
@@ -1506,27 +1329,35 @@ static int insert_tree(sqlw *w, row *r, const parent *up, pqdb_error *err, const
     if (strcmp(r->table, "reason") == 0) { me.has[3] = 1; me.v[3] = rowid; }
     for (int i = 0; i < r->kids.n; i++)
         if (insert_tree(w, r->kids.v[i], &me, err, label) != 0)
-            return W_REFUSED;
-    return 0;
+            RET_POST_REFUSAL(W_REFUSED);
+    RET_POST_REFUSAL(0);
 }
 
-/* _insert_record: the record row (its own columns, then the key's: set_id, host_class, offer, name, plugin_id) and its
- * tree; *rid the record's id */
+/** _insert_record: the record row (its own columns, then the key's: set_id, host_class, offer, name, plugin_id, and the
+ * marks of its run, depth and under_load) and its tree; *rid the record's id.
+ * PRE: w, s (with its record row), set_id and rid are given, and the marks were checked (check_marks) (checked: a
+ *      refusal otherwise).
+ * POST: 0 and the record and its rows inserted, *rid its id; or W_REFUSED with err filled (checked: nothing else). */
 static int insert_record(sqlw *w, rscope *s, long long pid, const colv *set_id, const char *host_class, const char *offer,
-                         const char *name, long long *rid, pqdb_error *err, const char *label)
+                         const char *name, const char *depth, int under_load, long long *rid, pqdb_error *err,
+                         const char *label)
 {
-    row *r = s->tab[0];
+    row *r;
     parent up = { { 0 }, { 0 } };
+    REFUSE_UNLESS_PRE(w && s && s->tab[0] && set_id && rid && depth && (under_load == 0 || under_load == 1), err,
+                      "field-type", "%s: the record row or its marks were not given", label ? label : "record");
+    r = s->tab[0];
     if (row_set(r, *set_id) != 0 || row_set(r, CS("host_class", host_class)) != 0 || row_set(r, CS("offer", offer)) != 0 ||
-        row_set(r, CS("name", name)) != 0 || row_set(r, CI("plugin_id", pid)) != 0)
-        return refuse(err, "out-of-memory", "%s: out of memory", label);
+        row_set(r, CS("name", name)) != 0 || row_set(r, CI("plugin_id", pid)) != 0 || row_set(r, CS("depth", depth)) != 0 ||
+        row_set(r, CI("under_load", under_load)) != 0)
+        RET_POST_REFUSAL(refuse(err, "out-of-memory", "%s: out of memory", label));
     if (insert(w, "record", r->c, r->nc, rid, err, label) != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     up.v[0] = *rid; up.has[0] = 1;
     for (int i = 0; i < s->kids.n; i++)
         if (insert_tree(w, s->kids.v[i], &up, err, label) != 0)
-            return W_REFUSED;
-    return 0;
+            RET_POST_REFUSAL(W_REFUSED);
+    RET_POST_REFUSAL(0);
 }
 
 /* _plugin, then the insert of a new one: *pid the plugin of the key, *had 1 when it was there */
@@ -1556,23 +1387,28 @@ static int dom_cmp(const void *a, const void *b)
 {
     return strcmp(DOMAINS[*(const int *)a], DOMAINS[*(const int *)b]);
 }
+/** The words of the store: the domains the words were checked against, and the items of each word column, sorted.
+ * PRE: w an open writer inside its transaction; c a checker whose columns are resolved; label names the document.
+ * POST: 0 and store_domain holds the NDOMAINS domains and word_check each distinct item of each column once, or
+ *       W_REFUSED (a refusal in err). */
 static int write_words(sqlw *w, const checker *c, pqdb_error *err, const char *label)
 {
     int order[NDOMAINS], n = 0, rc = 0;
     wrow *all;
+    OMXC_PRE(w && w->db && c && label);
     if (run(w, err, label, "DELETE FROM word_check", "") != 0 || run(w, err, label, "DELETE FROM store_domain", "") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     for (int i = 0; i < NDOMAINS; i++)
         order[i] = i;
     qsort(order, NDOMAINS, sizeof *order, dom_cmp);
     for (int i = 0; i < NDOMAINS; i++)
         if (run(w, err, label, "INSERT INTO store_domain (domain, version) VALUES (?, ?)", "ss", DOMAINS[order[i]],
                 omx_domain_version(c->d[order[i]])) != 0)
-            return W_REFUSED;
+            RET_POST_REFUSAL(W_REFUSED);
     for (int i = 0; i < NWORDS; i++)
         n += c->set[i].n;
     if (!(all = malloc((size_t)n * sizeof *all)))
-        return refuse(err, "out-of-memory", "out of memory");
+        RET_POST_REFUSAL(refuse(err, "out-of-memory", "out of memory"));
     n = 0;
     for (int i = 0; i < NWORDS; i++)
         for (int k = 0; k < c->set[i].n; k++)
@@ -1585,7 +1421,7 @@ static int write_words(sqlw *w, const checker *c, pqdb_error *err, const char *l
                  all[i].tbl, all[i].col, all[i].dom, all[i].item);
     }
     free(all);
-    return rc;
+    RET_POST_REFUSAL(rc);
 }
 
 /* ===================================================================================================================
@@ -1622,19 +1458,25 @@ static int parse_one(const char *text, size_t len, jv *out, const char *what, pq
     return 0;
 }
 
-/* the layer file of a scope, or `layer` when given */
+/** The layer file of a scope, or `layer` when given.
+ * PRE: out has room for n >= 1 bytes. A scope that is neither user nor system is a refusal, below, not a broken PRE.
+ * POST: 0 and out holds the NUL-terminated path (layer itself when given), or W_REFUSED (scope-unknown, file-name,
+ *       not-a-store). */
 static int layer_of(pqdb_scope scope, const char *layer, char *out, size_t n, pqdb_error *err)
 {
+    OMXC_PRE(out && n >= 1);
     if (scope != PQDB_SCOPE_USER && scope != PQDB_SCOPE_SYSTEM)
-        return refuse(err, "scope-unknown", "%d is not a scope: user or system", (int)scope);
+        RET_POST_REFUSAL(refuse(err, "scope-unknown", "%d is not a scope: user or system", (int)scope));
     if (layer) {
         if (snprintf(out, n, "%s", layer) >= (int)n)
-            return refuse(err, "file-name", "%s: the path is too long", layer);
-        return 0;
+            RET_POST_REFUSAL(refuse(err, "file-name", "%s: the path is too long", layer));
+        OMXC_POST(memchr(out, 0, n) != NULL);
+        RET_POST_REFUSAL(0);
     }
     if (pqdbi_scope_layer(scope, out, n) != 0)
-        return refuse(err, "not-a-store", "no home directory in the password database for the effective user");
-    return 0;
+        RET_POST_REFUSAL(refuse(err, "not-a-store", "no home directory in the password database for the effective user"));
+    OMXC_POST(memchr(out, 0, n) != NULL);
+    RET_POST_REFUSAL(0);
 }
 
 static int user_version(sqlite3 *db, int *v)
@@ -1820,37 +1662,65 @@ undo_dir:
 /* ===================================================================================================================
  * put
  * =================================================================================================================== */
-typedef struct { const checker *ck; rscope *rows; const char *offer, *host_class, *name; } put_ctx;
+typedef struct { const checker *ck; rscope *rows; const char *offer, *host_class, *name, *depth; int under_load; } put_ctx;
 
+/** The marks of a run (section 3.11), as a put and a set's put take them: `depth` a word of QUALIFICATION_DEPTHS, and
+ * `under_load` 0 or 1.
+ * PRE: ck and em are given (checked: a refusal otherwise).
+ * POST: 0 when both are good; or a refusal by name, word-unknown (no depth, or no word of its item) or field-type (an
+ *       under_load that is not 0 or 1), with em->err filled (checked: 0 or W_REFUSED). */
+static int check_marks(const checker *ck, emitter *em, const char *depth, int under_load)
+{
+    char d[1024];
+    int wd;
+    REFUSE_UNLESS_PRE(ck && em, em ? em->err : NULL, "internal", "the marks were checked with no checker");
+    wd = col_index("record", "depth");
+    if (!depth || wd < 0 || !word_ok(ck, wd, depth))
+        RET_POST_REFUSAL(em_refuse(em, "word-unknown", "depth", "'%s' is no word of %s", depth ? depth : "None",
+                                   wd < 0 ? "QUALIFICATION_DEPTHS" : describe(ck, wd, d, sizeof d)));
+    if (under_load != 0 && under_load != 1)
+        RET_POST_REFUSAL(em_refuse(em, "field-type", "under_load", "%d is not 0 or 1", under_load));
+    RET_POST_REFUSAL(0);
+}
+
+/** The writes of a put, inside the layer's transaction: the words, the plugin, the record and its tree, one claim per cell.
+ * PRE: w an open writer inside its transaction; vctx a put_ctx whose rows hold the record and plugin rows (the plugin's
+ *      format and uri set, as parse_record leaves them).
+ * POST: 0 and the plugin's earlier record of the key replaced whole, or W_REFUSED (a refusal in err: the caller rolls back). */
 static int put_write(sqlw *w, void *vctx, pqdb_error *err)
 {
     put_ctx *c = vctx;
-    row *p = c->rows->tab[1];
+    row *p;
     long long pid, rid;
     int had;
     colv nullset = CN("set_id");
-    const colv *fmt = row_get(p, "format"), *uri = row_get(p, "uri");
+    const colv *fmt, *uri;
+    OMXC_PRE(w && w->db && c && c->ck && c->rows && c->rows->ntab >= 2 && c->offer && c->host_class && c->name);
+    p = c->rows->tab[1];
+    fmt = row_get(p, "format");
+    uri = row_get(p, "uri");
+    OMXC_PRE(fmt && uri && fmt->s && uri->s);
     if (write_words(w, c->ck, err, "record") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     /* a record with figures takes the place of the plugin's figure-less ones (spec section 6.0) */
     if (run(w, err, "record", "DELETE FROM no_figures WHERE format = ? AND uri = ?", "ss", fmt->s, uri->s) != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     if (plugin_of(w, p, &pid, &had, err, "record") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     if (had && run(w, err, "record", "DELETE FROM record WHERE plugin_id = ? AND offer = ? AND host_class = ?", "iss",
                    pid, c->offer, c->host_class) != 0)
-        return W_REFUSED;
-    if (insert_record(w, c->rows, pid, &nullset, c->host_class, c->offer, c->name, &rid, err, "record") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
+    if (insert_record(w, c->rows, pid, &nullset, c->host_class, c->offer, c->name, c->depth, c->under_load, &rid, err, "record") != 0)
+        RET_POST_REFUSAL(W_REFUSED);
     for (int i = 0; i < c->rows->kids.n; i++) {
         row *k = c->rows->kids.v[i];
         if (strcmp(k->table, "cell") != 0)
             continue;
         if (run(w, err, "record", "INSERT INTO claim (record_id, plugin_id, offer, host_class, rate, quantum) VALUES (?, ?, ?, ?, ?, ?)",
                 "iissii", rid, pid, c->offer, c->host_class, row_get(k, "rate")->i, row_get(k, "quantum")->i) != 0)
-            return W_REFUSED;
+            RET_POST_REFUSAL(W_REFUSED);
     }
-    return 0;
+    RET_POST_REFUSAL(0);
 }
 
 static void scope_free(rscope *s)
@@ -1861,12 +1731,17 @@ static void scope_free(rscope *s)
     memset(s, 0, sizeof *s);
 }
 
-/** One record into the user or system layer of a scope, in one transaction (the module's put, section 6.1).
+/** One record into the user or system layer of a scope, in one transaction (the module's put, section 6.1), with the
+ * marks of the run that measured it (section 3.11).
  *
- * PRE: record is one JSON document; offer and host_class are words of QUALIFICATION_OFFERS and HOST_CLASSES.
- * POST: 0 and the layer's record of the same shadow key replaced whole, or a refusal and nothing written. */
+ * PRE: record is one JSON document (none is the refusal field-type, checked); offer and host_class are words of
+ *      QUALIFICATION_OFFERS and HOST_CLASSES (any other is the refusal word-unknown); depth is a word of
+ *      QUALIFICATION_DEPTHS (any other is the refusal word-unknown) and under_load 0 or 1 (any other is the refusal
+ *      field-type); a scope other than user and system is the refusal scope-unknown.
+ * POST: 0 and the layer's record of the same shadow key replaced whole, with its marks, or a refusal and nothing written;
+ *       the status is never above 0 and a refusal of the writer names itself in err->code (checked). */
 int pqdb_put(pqdb_scope scope, const char *layer, const char *contract_dir, const char *record, const char *offer,
-             const char *host_class, pqdb_error *err)
+             const char *host_class, const char *depth, int under_load, pqdb_error *err)
 {
     char path[4096], d[1024], suffix[512];
     checker ck;
@@ -1880,10 +1755,10 @@ int pqdb_put(pqdb_scope scope, const char *layer, const char *contract_dir, cons
     REFUSE_UNLESS_PRE(record != NULL, err, "field-type", "record: no record was given");
     /* the document first, as the module's command reads standard input before it opens anything */
     if ((rc = parse_one(record, strlen(record), &rec, "standard input", err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
     if ((rc = layer_of(scope, layer, path, sizeof path, err)) != 0 || (rc = checker_open(contract_dir, &ck, err)) != 0) {
         jfree(&rec);
-        return rc;
+        RET_POST_STATUS(rc, err);
     }
     em = (emitter){ &ck, "record", err, 0 };
     wo = col_index("record", "offer");
@@ -1897,6 +1772,8 @@ int pqdb_put(pqdb_scope scope, const char *layer, const char *contract_dir, cons
                        describe(&ck, wh, d, sizeof d));
         goto out;
     }
+    if ((rc = check_marks(&ck, &em, depth, under_load)) != 0)
+        goto out;
     if (rec.t != 'o') {
         rc = em_refuse(&em, "field-type", "", "expected an object");
         goto out;
@@ -1918,7 +1795,7 @@ int pqdb_put(pqdb_scope scope, const char *layer, const char *contract_dir, cons
     {
         char *name = strndup(pf, pl - sl);
         if (!name) { rc = em_oom(&em); goto out; }
-        ctx = (put_ctx){ &ck, &rows, offer, host_class, name };
+        ctx = (put_ctx){ &ck, &rows, offer, host_class, name, depth, under_load };
         rc = in_layer(path, contract_dir, put_write, &ctx, 1, err);
         free(name);
     }
@@ -1926,7 +1803,7 @@ out:
     scope_free(&rows);
     jfree(&rec);
     checker_close(&ck);
-    return rc;
+    RET_POST_STATUS(rc, err);
 }
 
 /* ===================================================================================================================
@@ -1934,31 +1811,40 @@ out:
  * =================================================================================================================== */
 typedef struct { const checker *ck; const char *format, *uri, *host, *reason, *at; int n; const char *const *path, *const *sha; } nf_ctx;
 
+/** The writes of a no-figures record, inside the layer's transaction: the words, the record, its files.
+ * PRE: w an open writer inside its transaction; vctx an nf_ctx whose format, uri, host, reason and at are given, and whose
+ *      n files have a path and a sha256 each.
+ * POST: 0 and the plugin's earlier one of that host replaced by this one with its n files, or W_REFUSED (a refusal in
+ *       err: the caller rolls back). */
 static int nf_write(sqlw *w, void *vctx, pqdb_error *err)
 {
     nf_ctx *c = vctx;
     long long nf;
+    OMXC_PRE(w && w->db && c && c->ck && c->format && c->uri && c->host && c->reason && c->at && c->n >= 0 &&
+             (c->n == 0 || (c->path && c->sha)));
     if (write_words(w, c->ck, err, "no_figures") != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     if (run(w, err, "no_figures", "DELETE FROM no_figures WHERE format = ? AND uri = ? AND host = ?", "sss", c->format, c->uri, c->host) != 0)
-        return W_REFUSED;
+        RET_POST_REFUSAL(W_REFUSED);
     {
         colv cols[5] = { CS("format", c->format), CS("uri", c->uri), CS("host", c->host), CS("reason", c->reason), CS("at", c->at) };
         if (insert(w, "no_figures", cols, 5, &nf, err, "no_figures") != 0)
-            return W_REFUSED;
+            RET_POST_REFUSAL(W_REFUSED);
     }
     for (int i = 0; i < c->n; i++)
         if (run(w, err, "no_figures", "INSERT INTO no_figures_file (nf_id, ord, path, sha256, scheme) VALUES (?, ?, ?, ?, ?)", "iisss",
                 nf, (long long)i, c->path[i], c->sha[i], FILE_SCHEME_WHOLE) != 0)
-            return W_REFUSED;
-    return 0;
+            RET_POST_REFUSAL(W_REFUSED);
+    RET_POST_REFUSAL(0);
 }
 
 /** A quick check that ran and ended with no figures, into the layer of a scope (the module's put_no_figures, section 6.0).
  *
  * PRE: reason is a word of QUALIFICATION_NO_FIGURES_REASONS; format and host words of their items; n >= 1 files, path and
- *      sha256 each n strings, in byte order of the path; at the time it ended (NULL: now, UTC).
- * POST: 0 and the plugin's earlier one of that host replaced, or a refusal and nothing written. */
+ *      sha256 each n strings, in byte order of the path; at the time it ended (NULL: now, UTC). A file list not given
+ *      (n > 0 with no path or sha256) is the refusal field-type, checked; any other breach is a named refusal too.
+ * POST: 0 and the plugin's earlier one of that host replaced, or a refusal and nothing written; the status is never above
+ *       0 and a refusal of the writer names itself in err->code (checked). */
 int pqdb_put_no_figures(pqdb_scope scope, const char *layer, const char *contract_dir, const char *format, const char *uri,
                         const char *host, const char *reason, int n, const char *const *path, const char *const *sha256,
                         const char *at, pqdb_error *err)
@@ -1969,9 +1855,9 @@ int pqdb_put_no_figures(pqdb_scope scope, const char *layer, const char *contrac
     int rc, w;
     REFUSE_UNLESS_PRE(n >= 0 && (n == 0 || (path && sha256)), err, "field-type", "no_figures: the file list is not given");
     if ((rc = layer_of(scope, layer, lpath, sizeof lpath, err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
     if ((rc = checker_open(contract_dir, &ck, err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
     if (!reason || !*reason) {
         rc = refuse(err, "no-figures-reason", "a record with no figures names the reason its check ended with: none was given");
         goto out;
@@ -2022,7 +1908,7 @@ int pqdb_put_no_figures(pqdb_scope scope, const char *layer, const char *contrac
     rc = in_layer(lpath, contract_dir, nf_write, &ctx, 0, err);
 out:
     checker_close(&ck);
-    return rc;
+    RET_POST_STATUS(rc, err);
 }
 
 /* ===================================================================================================================
@@ -2031,9 +1917,10 @@ out:
 /** The layer's record of a shadow key, in one transaction (the module's delete). A key the layer does not hold, and a
  * layer that is not there, are no error and change nothing.
  *
- * PRE: sha256 is 64 lower-case hex digits; format, uri, offer and host_class are given.
+ * PRE: sha256 is 64 lower-case hex digits; format, uri, offer and host_class are given (a breach is the refusal
+ *      field-type, checked).
  * POST: 0 and no record of the key in the layer (its plugin row gone with its last record), or a refusal and nothing
- *       changed. */
+ *       changed; the status is never above 0 and a refusal of the writer names itself in err->code (checked). */
 int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, const char *sha256, const char *format,
                 const char *uri, const char *offer, const char *host_class, pqdb_error *err)
 {
@@ -2048,21 +1935,21 @@ int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, c
     REFUSE_UNLESS_PRE(hex, err, "field-type", "--sha256: '%s' is not 64 lower-case hex digits", sha256 ? sha256 : "None");
     REFUSE_UNLESS_PRE(format && uri && offer && host_class, err, "field-type", "delete: the key is not given whole");
     if ((rc = layer_of(scope, layer, path, sizeof path, err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
     if (stat(path, &st) != 0)
-        return 0;
+        RET_POST_STATUS(0, err);
     if (contract_dir) {   /* the module reads the domains of a contract directory it is given, for the migration */
         checker ck;
         if ((rc = checker_open(contract_dir, &ck, err)) != 0)
-            return rc;
+            RET_POST_STATUS(rc, err);
         checker_close(&ck);
     }
     if ((rc = open_layer(path, 1, contract_dir, &w, err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
     if (sqlite3_exec(w.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) {
         rc = sql_refuse(&w, err, path);
         sqlw_close(&w);
-        return rc;
+        RET_POST_STATUS(rc, err);
     }
     rc = one(&w, err, path, &pid, &found, "SELECT plugin_id FROM plugin WHERE sha256 = ? AND format = ? AND uri = ?", "sss",
              sha256, format, uri);
@@ -2078,7 +1965,7 @@ int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, c
     if (rc != 0)
         sqlite3_exec(w.db, "ROLLBACK", NULL, NULL, NULL);
     sqlw_close(&w);
-    return rc;
+    RET_POST_STATUS(rc, err);
 }
 
 /* ===================================================================================================================
@@ -2092,11 +1979,13 @@ int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, c
  * of the set.
  *
  * PRE: base is a base file made from the DDL (store_info.user_layer 0, user_version 0 or PQDB_SCHEMA_VERSION) that holds
- *      the set; n >= 0 records, names and offers, each n strings.
- * POST: 0 and the n records in the base in their order, or a refusal and the base as it was. */
+ *      the set; n >= 0 records, names and offers, each n strings; depth is a word of QUALIFICATION_DEPTHS and under_load 0
+ *      or 1, the marks of every record of the call (each checked, refused by name).
+ * POST: 0 and the n records in the base in their order, each with the marks, or a refusal and the base as it was; the
+ *       status is never above 0 and a refusal of the writer names itself in err->code (checked). */
 int pqdb_put_base(const char *base, const char *set_class, const char *set_name, const char *contract_dir, int n,
-                  const char *const *records, const char *const *names, const char *const *offers, int *refused_at,
-                  pqdb_error *err)
+                  const char *const *records, const char *const *names, const char *const *offers, const char *depth,
+                  int under_load, int *refused_at, pqdb_error *err)
 {
     checker ck;
     sqlw w;
@@ -2109,10 +1998,18 @@ int pqdb_put_base(const char *base, const char *set_class, const char *set_name,
     REFUSE_UNLESS_PRE(base && set_class && set_name, err, "field-type", "put-base: no base or no set was given");
     REFUSE_UNLESS_PRE(n >= 0 && (n == 0 || (records && names && offers)), err, "field-type", "put-base: the records are not given");
     if ((rc = checker_open(contract_dir, &ck, err)) != 0)
-        return rc;
+        RET_POST_STATUS(rc, err);
+    snprintf(label, sizeof label, "%s/%s", set_class, set_name);
+    {
+        emitter mk = { &ck, label, err, 0 };
+        if ((rc = check_marks(&ck, &mk, depth, under_load)) != 0) {
+            checker_close(&ck);
+            RET_POST_STATUS(rc, err);
+        }
+    }
     if ((rc = open_layer(base, 0, contract_dir, &w, err)) != 0) {
         checker_close(&ck);
-        return rc;
+        RET_POST_STATUS(rc, err);
     }
     if ((rc = one(&w, err, base, &sid, &found, "SELECT set_id FROM record_set WHERE host_class = ? AND name = ?", "ss",
                   set_class, set_name)) != 0)
@@ -2153,7 +2050,7 @@ int pqdb_put_base(const char *base, const char *set_class, const char *set_name,
         }
         if ((rc = plugin_of(&w, rows.tab[1], &pid, &had, err, label)) != 0)
             goto rec_out;
-        rc = insert_record(&w, &rows, pid, &set_id, set_class, offers[i], names[i], &rid, err, label);
+        rc = insert_record(&w, &rows, pid, &set_id, set_class, offers[i], names[i], depth, under_load, &rid, err, label);
 rec_out:
         jfree(&rec);
 rec_out_nojv:
@@ -2168,5 +2065,5 @@ rec_out_nojv:
 out:
     sqlw_close(&w);
     checker_close(&ck);
-    return rc;
+    RET_POST_STATUS(rc, err);
 }

@@ -1,0 +1,287 @@
+{
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "clap",
+    "id": "org.openmixer.balancer"
+  },
+  "binary": {
+    "path": "omx-balancer.clap",
+    "sha256": "42f2428efd51b7ac933d267e3d3929b304eeda5e566c946f2a125560c012338e",
+    "files": [
+      {
+        "path": "omx-balancer.clap",
+        "sha256": "42f2428efd51b7ac933d267e3d3929b304eeda5e566c946f2a125560c012338e"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "732fa841dd898f5387069c81841337e96ecef394d719282477654d17fdc6be11"
+    }
+  },
+  "hostExtensions": [
+    "clap.log",
+    "clap.thread-check",
+    "clap.latency",
+    "clap.params",
+    "clap.audio-ports",
+    "clap.state",
+    "clap.note-ports",
+    "clap.note-name",
+    "clap.voice-info",
+    "clap.event-registry",
+    "clap.timer-support",
+    "clap.posix-fd-support",
+    "clap.thread-pool",
+    "clap.tail",
+    "clap.surround/4",
+    "clap.ambisonic/3",
+    "clap.audio-ports-config",
+    "clap.preset-load/2",
+    "clap.track-info/1",
+    "clap.remote-controls/2"
+  ],
+  "verdicts": [
+    {
+      "host": "omx-clap-host",
+      "measured": true,
+      "rating": "suitable",
+      "qualified": true,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-sweep",
+          "params": {
+            "blocks": 1536
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-4gb",
+      "measured": true,
+      "rating": "unknown",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "hosting.memory.unmeasured",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-sweep",
+          "params": {
+            "blocks": 1536
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "unknown",
+          "code": "hosting.memory.unmeasured",
+          "params": {
+            "rate": 96000,
+            "quantum": 128
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "measured": true,
+      "rating": "unknown",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "hosting.memory.unmeasured",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-sweep",
+          "params": {
+            "blocks": 1536
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "unknown",
+          "code": "hosting.memory.unmeasured",
+          "params": {
+            "rate": 96000,
+            "quantum": 128
+          }
+        }
+      ]
+    }
+  ],
+  "tiers": {
+    "isolated": {
+      "host": "omx-clap-host",
+      "measured": true,
+      "qualified": true,
+      "rating": "suitable"
+    },
+    "offeredOn": [
+      "isolated"
+    ]
+  },
+  "cost": [
+    {
+      "host": "omx-clap-host",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "suitable",
+          "code": "hosting.cost.within-ceiling",
+          "params": {
+            "coreFractionP95": 0.0019027488,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-4gb",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "suitable",
+          "code": "hosting.cost.within-ceiling",
+          "params": {
+            "coreFractionP95": 0.0019027488,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "suitable",
+          "code": "hosting.cost.within-ceiling",
+          "params": {
+            "coreFractionP95": 0.0019027488,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 48000,
+        "quantum": 256,
+        "outcome": "probe.ok",
+        "latency": {
+          "declaredFrames": 0,
+          "measuredFrames": 0
+        },
+        "cost": {
+          "median": 19.1328,
+          "percentile": {
+            "p": 95,
+            "value": 38.3398
+          },
+          "blocks": 512,
+          "warmupBlocks": 64
+        },
+        "rtSafety": {
+          "interposer": true,
+          "swept": true,
+          "sweepApplicable": true,
+          "blocks": 1024,
+          "allocations": 0,
+          "locks": 0,
+          "syscalls": 0,
+          "threadViolations": 0,
+          "processErrors": 0,
+          "events": [],
+          "ownThreads": 0,
+          "otherThreads": {
+            "allocations": 0,
+            "locks": 0,
+            "syscalls": 0
+          }
+        },
+        "noteSweep": {
+          "applicable": false
+        },
+        "memory": {
+          "afterInstantiateKb": 304,
+          "afterActivateKb": 560,
+          "atRestKb": 560,
+          "secondInstanceKb": 0,
+          "firstInstanceKb": 560,
+          "perInstanceKb": 0
+        },
+        "latencyMs": 0
+      }
+    ]
+  },
+  "tool": {
+    "runner": "plugin-hostd-probe 0.25.0",
+    "child": "clap-qualify",
+    "interposer": "rt_interpose.so"
+  },
+  "measuredAt": "2026-12-20T12:17:52+00:00",
+  "latencyLineMs": 5,
+  "rules": "plugin-qualify-rules/0.25",
+  "probe": {
+    "file": "org.openmixer.balancer@unversioned-42f2428efd51.custom.probe.json",
+    "sha256": "ea2b680c59179d1e00a18dc3af35f3cb29be5b2f5946bbb90440385929fc7f11",
+    "bytes": 9780,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.ok",
+    "complete": true,
+    "machineClass": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "load": {
+      "loadavg1": 1.26,
+      "cores": 4
+    }
+  },
+  "run": {
+    "id": "20261220T121752Z-1d40b-35404ad6",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.ok"
+      },
+      {
+        "step": "rt-safety",
+        "result": "safe"
+      }
+    ]
+  },
+  "notMeasured": []
+}

@@ -1,0 +1,485 @@
+{
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "lv2",
+    "id": "http://sfztools.github.io/sfizz-multi"
+  },
+  "testedVersion": "10.6",
+  "binary": {
+    "path": "Contents/Binary/sfizz.so",
+    "sha256": "7b853cc4d9949294f5aa5a2c5fa0965e68dbfc52a34438d0f74df5c6733b2ccc",
+    "files": [
+      {
+        "path": "Contents/Binary/sfizz.so",
+        "sha256": "7b853cc4d9949294f5aa5a2c5fa0965e68dbfc52a34438d0f74df5c6733b2ccc"
+      },
+      {
+        "path": "controllers.ttl",
+        "sha256": "d4fbd7e03ffc0e10eaf0f546ac97c98b740570281d883e968d5ba233f3e3e637"
+      },
+      {
+        "path": "manifest.ttl",
+        "sha256": "7f48da6551f9627018d2df8bc75a547e3996a59934f80eaea273db42b90f3d8b"
+      },
+      {
+        "path": "sfizz.ttl",
+        "sha256": "2634b31d8f9046772fd885bc859542fee0f73ae46f60ac821e81e1f3da133604"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "3d7c9ee9b95e7d948b95d251f56abb6c387fc619b995d142b2cfc3022250059c"
+    }
+  },
+  "verdicts": [
+    {
+      "host": "omx-clap-host",
+      "measured": true,
+      "rating": "conditional",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "run",
+      "deciding": "hosting.rt-safety.violations-in-run",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "conditional",
+          "code": "hosting.rt-safety.violations-in-run",
+          "params": {
+            "allocations": 3840,
+            "syscalls": 0,
+            "locks": 765
+          }
+        },
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-notes",
+          "params": {
+            "blocks": 1536,
+            "events": 0
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-4gb",
+      "measured": true,
+      "rating": "unknown",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "run",
+      "deciding": "hosting.memory.unmeasured",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "conditional",
+          "code": "hosting.rt-safety.violations-in-run",
+          "params": {
+            "allocations": 3840,
+            "syscalls": 0,
+            "locks": 765
+          }
+        },
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-notes",
+          "params": {
+            "blocks": 1536,
+            "events": 0
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "unknown",
+          "code": "hosting.memory.unmeasured",
+          "params": {
+            "rate": 96000,
+            "quantum": 128
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "measured": true,
+      "rating": "unknown",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "run",
+      "deciding": "hosting.memory.unmeasured",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "conditional",
+          "code": "hosting.rt-safety.violations-in-run",
+          "params": {
+            "allocations": 3840,
+            "syscalls": 0,
+            "locks": 765
+          }
+        },
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-notes",
+          "params": {
+            "blocks": 1536,
+            "events": 0
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "unknown",
+          "code": "hosting.memory.unmeasured",
+          "params": {
+            "rate": 96000,
+            "quantum": 128
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-console",
+      "measured": true,
+      "rating": "conditional",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "hosting.rt-safety.violations-in-run",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "conditional",
+          "code": "hosting.rt-safety.violations-in-run",
+          "params": {
+            "allocations": 3840,
+            "syscalls": 0,
+            "locks": 765
+          }
+        },
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-notes",
+          "params": {
+            "blocks": 1536,
+            "events": 0
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "suitable",
+          "code": "hosting.memory.within-ceiling",
+          "params": {
+            "perInstanceKb": 1952,
+            "firstInstanceKb": 9488,
+            "ceilingKb": 4194304,
+            "consoleCeilingKb": 16777216
+          }
+        }
+      ]
+    }
+  ],
+  "adapter": {
+    "host": "omx-clap-host",
+    "measured": true,
+    "admitted": true,
+    "params": {
+      "peak": 1.25659823,
+      "notes": 30,
+      "content": "http://sfztools.github.io/sfizz:sfzfile http://sfztools.github.io/sfizz:tuningfile",
+      "loaded": "http://sfztools.github.io/sfizz:sfzfile http://sfztools.github.io/sfizz:tuningfile"
+    }
+  },
+  "tiers": {
+    "inProcess": {
+      "host": "openmixer-console",
+      "measured": true,
+      "qualified": false,
+      "rating": "conditional",
+      "deciding": "hosting.rt-safety.violations-in-run"
+    },
+    "isolated": {
+      "host": "omx-clap-host",
+      "measured": true,
+      "qualified": false,
+      "rating": "conditional",
+      "deciding": "hosting.rt-safety.violations-in-run",
+      "runsAlone": true
+    },
+    "offeredOn": [
+      "isolated"
+    ]
+  },
+  "cost": [
+    {
+      "host": "omx-clap-host",
+      "rate": 48000,
+      "quantum": 128,
+      "voices": {
+        "held": 16,
+        "basis": "probe"
+      },
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unsuitable",
+          "code": "hosting.cost.above-ceiling",
+          "params": {
+            "coreFractionP95": 0.053584799999999995,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-4gb",
+      "rate": 48000,
+      "quantum": 128,
+      "voices": {
+        "held": 16,
+        "basis": "probe"
+      },
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unsuitable",
+          "code": "hosting.cost.above-ceiling",
+          "params": {
+            "coreFractionP95": 0.053584799999999995,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "rate": 48000,
+      "quantum": 128,
+      "voices": {
+        "held": 16,
+        "basis": "probe"
+      },
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unsuitable",
+          "code": "hosting.cost.above-ceiling",
+          "params": {
+            "coreFractionP95": 0.053584799999999995,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-console",
+      "rate": 96000,
+      "quantum": 256,
+      "voices": {
+        "held": 16,
+        "basis": "probe"
+      },
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unsuitable",
+          "code": "hosting.cost.above-ceiling",
+          "params": {
+            "coreFractionP95": 0.069854496,
+            "ceiling": 0.05
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 48000,
+        "quantum": 128,
+        "outcome": "probe.ok",
+        "latency": {
+          "declaredFrames": 0,
+          "measuredFrames": 1
+        },
+        "cost": {
+          "median": 375.07,
+          "percentile": {
+            "p": 95,
+            "value": 1116.35
+          },
+          "blocks": 512,
+          "warmupBlocks": 64,
+          "voices": {
+            "held": 16,
+            "basis": "probe"
+          },
+          "voiceCurve": [
+            {
+              "held": 1,
+              "median": 145.977,
+              "percentile": {
+                "p": 95,
+                "value": 187.852
+              }
+            },
+            {
+              "held": 8,
+              "median": 846.203,
+              "percentile": {
+                "p": 95,
+                "value": 1212.32
+              }
+            },
+            {
+              "held": 16,
+              "median": 1650.39,
+              "percentile": {
+                "p": 95,
+                "value": 2486.97
+              }
+            },
+            {
+              "held": 32,
+              "median": 2441.84,
+              "percentile": {
+                "p": 95,
+                "value": 4205.56
+              }
+            },
+            {
+              "held": 48,
+              "median": 2830.3,
+              "percentile": {
+                "p": 95,
+                "value": 5630.52
+              }
+            },
+            {
+              "held": 64,
+              "median": 3222.22,
+              "percentile": {
+                "p": 95,
+                "value": 6434.33
+              }
+            }
+          ]
+        },
+        "rtSafety": {
+          "interposer": true,
+          "swept": true,
+          "sweepApplicable": true,
+          "blocks": 512,
+          "allocations": 1280,
+          "locks": 255,
+          "syscalls": 0,
+          "events": [
+            "malloc ? ?",
+            "free ? ?"
+          ],
+          "ownThreads": 4,
+          "otherThreads": {
+            "allocations": 0,
+            "locks": 0,
+            "syscalls": 0
+          }
+        },
+        "noteSweep": {
+          "applicable": true,
+          "dialect": "midi",
+          "allocations": 0,
+          "locks": 0,
+          "syscalls": 0
+        },
+        "memory": {
+          "afterInstantiateKb": 8752,
+          "afterActivateKb": 8752,
+          "atRestKb": 8752,
+          "notesHeldKb": 8752,
+          "secondInstanceKb": 1232,
+          "basis": "probe",
+          "firstInstanceKb": 8752,
+          "perInstanceKb": 1232
+        },
+        "latencyMs": 0.020833
+      }
+    ],
+    "behaviour": {
+      "lifecycle": {
+        "cycles": 30,
+        "instantiated": 30,
+        "failed": 0
+      },
+      "threads": {
+        "before": 1,
+        "afterFirstInstantiate": 5,
+        "afterAllFreed": 1
+      },
+      "features": {
+        "required": [
+          "http://lv2plug.in/ns/ext/worker#schedule",
+          "http://lv2plug.in/ns/ext/urid#map",
+          "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength"
+        ]
+      }
+    }
+  },
+  "tool": {
+    "runner": "plugin-hostd-probe 0.25.0",
+    "child": "lv2_measure",
+    "interposer": "rt_interpose.so"
+  },
+  "measuredAt": "2026-12-20T11:58:21+00:00",
+  "latencyLineMs": 5,
+  "rules": "plugin-qualify-rules/0.25",
+  "probe": {
+    "file": "http___sfztools.github.io_sfizz-multi@10.6-7b853cc4d994.default.probe.json",
+    "sha256": "f730661e9f0e6e024f960e06abcb1f4a4d5ea45c79baa062d8382fb0e0b91b16",
+    "bytes": 15733,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.ok",
+    "complete": true,
+    "machineClass": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "load": {
+      "loadavg1": 0.96,
+      "cores": 4
+    }
+  },
+  "run": {
+    "id": "20261220T115821Z-1a485-0c2a9884",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.ok"
+      },
+      {
+        "step": "rt-safety",
+        "result": "unsafe"
+      }
+    ]
+  },
+  "notMeasured": []
+}

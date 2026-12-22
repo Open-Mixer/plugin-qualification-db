@@ -1,0 +1,272 @@
+{
+  "format": "plugin-hostd.probe-output",
+  "formatVersion": "2.1",
+  "run": {
+    "id": "20261220T120124Z-1b478-8ed2e156",
+    "startedAt": "2026-12-20T12:01:24+00:00",
+    "elapsedMs": 720024,
+    "complete": false,
+    "outcome": "probe.timeout",
+    "reason": "on-request",
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "tools": {
+      "runner": "plugin-hostd-probe 0.25.0",
+      "child": "lv2_measure"
+    },
+    "via": "runner",
+    "request": {
+      "rates": [
+        48000
+      ],
+      "quantum": 128
+    },
+    "realtime": {
+      "class": "fifo",
+      "priority": 99,
+      "requested": 99,
+      "grantedBy": "cap",
+      "capabilityBound": true,
+      "observed": {
+        "policy": "fifo",
+        "priority": 99
+      }
+    },
+    "memoryLock": {
+      "locked": false,
+      "limitBytes": 8388608,
+      "reason": "RLIMIT_MEMLOCK is 8388608 bytes, below the memory limit of 2122874880: a lock would fail the plugin's own allocations first"
+    },
+    "parts": [
+      {
+        "id": "20261220T120124Z-1b478-8ed2e156",
+        "outcome": "probe.timeout",
+        "rates": [
+          48000
+        ],
+        "quantum": 128,
+        "elapsedMs": 240005
+      },
+      {
+        "id": "20261220T120524Z-1b6a4-19dc3959",
+        "outcome": "probe.timeout",
+        "rates": [
+          48000
+        ],
+        "quantum": 256,
+        "elapsedMs": 240010
+      },
+      {
+        "id": "20261220T120924Z-1b8d4-64d823c3",
+        "outcome": "probe.timeout",
+        "rates": [
+          96000
+        ],
+        "quantum": 256,
+        "elapsedMs": 240009
+      }
+    ]
+  },
+  "plugin": {
+    "format": "lv2",
+    "id": "http://guitarix.sourceforge.net/plugins/gx_detune_#_detune_",
+    "version": "43.0"
+  },
+  "binary": {
+    "path": "gx_detune.so",
+    "sha256": "6bc4bfd8fb3f0716a8dd6264f14cf4a2cf1a70e6158d8901aa94c22d24e49500",
+    "files": [
+      {
+        "path": "gx_detune.so",
+        "sha256": "6bc4bfd8fb3f0716a8dd6264f14cf4a2cf1a70e6158d8901aa94c22d24e49500"
+      },
+      {
+        "path": "gx_detune.ttl",
+        "sha256": "b962b669f563bbb6a763b6ad6af4b74ae4c50adcfb0431b4fab39ff476e7941a"
+      },
+      {
+        "path": "manifest.ttl",
+        "sha256": "0f955bbd61041528612856ed44479089d5e62e9ef263bfd45cfa52513fa71380"
+      },
+      {
+        "path": "modgui.ttl",
+        "sha256": "dbf0108e2c12523150d6ebcb8e9572b2c8c9e54939f176582cdf40603f8f4cfe"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "46c4309c3d3d57ef8d445f5cfbfa9548b3ced241a99874e951d74f0237df0ced"
+    }
+  },
+  "machine": {
+    "class": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "profile": {
+      "governor": "performance",
+      "turbo": false,
+      "smt": false,
+      "preempt": "PREEMPT",
+      "cpuidle": [],
+      "meetsProtocol": false,
+      "unmet": [
+        "probe.profile.not-pinned"
+      ]
+    },
+    "pinnedCpus": "0-3"
+  },
+  "offer": {
+    "id": "default",
+    "realtime": "fifo"
+  },
+  "limits": {
+    "set": "default",
+    "applied": [
+      {
+        "limit": "wall-clock",
+        "value": 240,
+        "unit": "s",
+        "by": "supervisor"
+      },
+      {
+        "limit": "cpu-time",
+        "value": 540,
+        "unit": "s",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory",
+        "value": 2122874880,
+        "unit": "bytes",
+        "by": "cgroup"
+      },
+      {
+        "limit": "files",
+        "value": 256,
+        "unit": "count",
+        "by": "rlimit"
+      },
+      {
+        "limit": "file-size",
+        "value": 67108864,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "core-dump",
+        "value": 0,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-priority",
+        "value": 0,
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-time",
+        "value": 240000000,
+        "unit": "us",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory-lock",
+        "value": 8388608,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "no-new-privs",
+        "by": "prctl"
+      }
+    ],
+    "unavailable": [
+      {
+        "limit": "tasks",
+        "code": "probe.limit.not-implemented"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 301,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.timeout",
+      "elapsedMs": 239704,
+      "detail": "the wall clock of 240 s passed; the process tree was killed; 1 process(es) left behind were killed"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 295,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.timeout",
+      "elapsedMs": 239715,
+      "detail": "the wall clock of 240 s passed; the process tree was killed; 1 process(es) left behind were killed"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 296,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.timeout",
+      "elapsedMs": 239713,
+      "detail": "the wall clock of 240 s passed; the process tree was killed; 1 process(es) left behind were killed"
+    }
+  ],
+  "logs": [
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-o6XnQp/child.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-L10c5B/child.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-nEcVmu/child.stderr.log",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "bytes": 0
+    }
+  ],
+  "grid": [
+    {
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.timeout"
+    },
+    {
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.timeout"
+    },
+    {
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.timeout"
+    }
+  ]
+}

@@ -5,11 +5,12 @@
 # point 7, decided by the coordinator, the owner to confirm): each of the three endings is stored by the writer and read
 # back by the reader as refused with its reason; one with no reason, or a word that is no reason, is refused by the
 # writer by name and nothing is written; other files are no match; a record with figures put for the plugin takes its
-# place; a layer at user_version 2 is migrated to 5 (the store's version) on open.
+# place; a layer at user_version 2 is migrated to the store's version on open, by the steps in order.
 # Usage: test_no_figures.sh <test_reader> <contract dir>
 set -u
 reader=$1; cdir=$2
 here=$(cd "$(dirname "$0")/.." && pwd)
+V=$(sed -n 's/^-- The qualification store, user_version \([0-9]*\).*/\1/p' "$here/schema/qualification.sql")   # the store's version
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 fail=0
 ok() { echo "ok     $1"; }
@@ -43,21 +44,23 @@ d=$work/put; mkdir -p "$d"
 nf "$d" --reason probe.timeout
 [ "$(read_back "$d" "$A")" = "refused probe.timeout" ] || bad "the figure-less record to be replaced was not stored"
 rec=$here/records/x86-64/fedora44-192000-128/co.midilab.JC303@unversioned-8e3a7b84c86d.custom.qualification.json
-if python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --root "$d" \
+if python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --depth full --under-load 0 --root "$d" \
      --schema "$here/schema/qualification.sql" --contract-dir "$cdir" < "$rec" 2>"$work/err"; then
   got=$(read_back "$d" "$A")
   [ "$got" = "none" ] && ok "a record with figures takes the figure-less one's place" || bad "after a put: '$got'"
 else
   bad "the put of a record with figures: $(cat "$work/err")"
 fi
-# a layer at 2 (no no_figures table) is migrated to the store's version, 4 (no_figures at 3, the rehash at 4), when the reader opens it
+# a layer at 2 (no no_figures table, no marks of 6) is migrated to the store's version (no_figures at 3, the rehash at 4, the
+# marks at 6), when the reader opens it
 d=$work/v2; mkdir -p "$d"
-python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --root "$d" \
+python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --depth full --under-load 0 --root "$d" \
   --schema "$here/schema/qualification.sql" --contract-dir "$cdir" < "$rec"
 python3 -c 'import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); c.execute("DROP TABLE no_figures_file"); c.execute("DROP TABLE no_figures")
+c.execute("ALTER TABLE record DROP COLUMN depth"); c.execute("ALTER TABLE record DROP COLUMN under_load")
 c.execute("PRAGMA user_version = 2"); c.commit()' "$(layer "$d")"
 got=$(read_back "$d" "$A")
 v=$(python3 -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute("PRAGMA user_version").fetchone()[0])' "$(layer "$d")")
-[ "$got" = "none" ] && [ "$v" = 5 ] && ok "a layer at 2 is migrated to 5 on open" || bad "a layer at 2: '$got', user_version $v"
+[ "$got" = "none" ] && [ "$v" = "$V" ] && ok "a layer at 2 is migrated to $V on open" || bad "a layer at 2: '$got', user_version $v"
 exit $fail

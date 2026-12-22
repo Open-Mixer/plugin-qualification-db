@@ -5,4 +5,4 @@
 # row here with no reason, a row the packaging declares and a row no install line names.
 # <package>          <why>
 omx-contract         make contract-ratchet (the contract-ratchet job) runs omx-contract-ratchet over what a change touches; no package build runs it
-omx-contract-devel   the same job: omx-contract-ratchet reads the contract headers it ships; no package build runs it
+plugin-hostd-tests   make check-hostd (the reader-against-daemon job) runs plugin-hostd's installed store tests over this build's reader; no package build runs it

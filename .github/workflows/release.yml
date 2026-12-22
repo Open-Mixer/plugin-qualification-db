@@ -1,12 +1,12 @@
 name: release
 
-# A version tag builds the one records package, plugin-qualification-records, for the architectures
+# A version tag builds the one records package, plugin-qualification-db-base, for the architectures
 # packaging/release-arches names (tools/sets.py github-output reads it): each architecture's package carries the
 # record sets of its machine classes (packaging/arch-classes). The Debian packages are built from debian/ on a runner
 # of their own architecture, linted, signed and published into the deb/ tree of the OpenMixer Pages repository and
 # attached to the GitHub release; the arm64 one is then installed in Debian trixie on arm64 beside plugin-qualify
 # from the channel, and plugin-qualify-sync --system takes plugins from every set it carries. The RPMs are built from
-# packaging/plugin-qualification-records.spec (whose Version is the tag's too), published into the rpm/ tree and
+# packaging/plugin-qualification-db-base.spec (whose Version is the tag's too), published into the rpm/ tree and
 # proven the same way in each Fedora cell check-matrix names on x86_64 (tools/sets.py prove, tools/prove-set.sh). A manual run builds and proves
 # the same and publishes nothing unless `publish` is set, and even then only on a tag. The build and the publish are
 # in Open-Mixer/.github; the secrets (OPENMIXER_PACKAGES_SIGNING_KEY, PAGES_TOKEN) are the organisation's.
@@ -65,7 +65,7 @@ jobs:
           # a republish repacked one Architecture: all package of one set under a new version; the records are now
           # one package per architecture, which is built, not repacked
           if [ -f debian/republish ]; then
-            echo "::error::debian/republish: a republish repacks one Architecture: all package of one set; plugin-qualification-records is one package per architecture, built from debian/. Remove the file and release a new version."
+            echo "::error::debian/republish: a republish repacks one Architecture: all package of one set; plugin-qualification-db-base is one package per architecture, built from debian/. Remove the file and release a new version."
             exit 1
           fi
           python3 tools/sets.py check
@@ -78,13 +78,13 @@ jobs:
     uses: Open-Mixer/.github/.github/workflows/build-deb.yml@openmixer-v1
     with:
       # the source package is named for the repository, which keeps the .changes file name short for lintian
-      package-name: plugin-db-qualification
+      package-name: plugin-qualification-db
       binary-names: ${{ needs.plan.outputs.deb-names }}
       publish: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || inputs.publish == true }}
-      # the arm64 records are for plugin-qualify on a Raspberry Pi 5 running Debian trixie (Zynthian's base); the reader builds with sqlite, pkgconf and the channel's libomx-domain-dev, the records with python3 (tools/sets.py)
+      # the arm64 records are for plugin-qualify on a Raspberry Pi 5 running Debian trixie (Zynthian's base); the reader builds with sqlite, pkgconf and the channel's libomx-contract-domain-dev, the records with python3 (tools/sets.py)
       dependencies: ''
       requires: ''
-      # the reader's Build-Depends libomx-domain-dev comes from the channel; sqlite and pkgconf are Debian's
+      # the reader's Build-Depends libomx-contract-domain-dev comes from the channel; sqlite and pkgconf are Debian's
       channel-deps: true
       build-packages: python3
       # Debian is trixie only (owner ruling 2026-11-28); ZynthianOS Vangelis is trixie
@@ -102,6 +102,9 @@ jobs:
   # output), and there is no artifact to install. On a merge to devel it does not run at all: the sync it proves is
   # plugin-qualify, a later line of the devel wave (it builds on plugin-hostd, which builds on this reader), so the
   # staging channel has none yet; the tag that promotes the staged build proves it against the channel.
+  # These install-and-sync jobs are also the check that syncs from the records' base: plugin-qualification's own release
+  # install check runs on an empty base layer and installs no records (owner ruling 2026-12-17: the records build on its
+  # contract, so its release waiting on a served base was a release cycle); the sync over the base is proven here.
   installed:
     name: Install and sync (trixie, arm64)
     needs: [plan, deb]
@@ -120,7 +123,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: plugin-db-qualification-debs-trixie-arm64
+          name: plugin-qualification-db-debs-trixie-arm64
           path: pkgs
 
       - name: Prepare the container
@@ -158,7 +161,7 @@ jobs:
           path: proof-notes-deb-section.md
           if-no-files-found: ignore
 
-  # The RPM: plugin-qualification-records for each architecture packaging/release-arches names, built from
+  # The RPM: plugin-qualification-db-base for each architecture packaging/release-arches names, built from
   # packaging/ by the organisation's RPM path (its %check runs tools/check-records.py over each installed set),
   # signed and published into the rpm/ tree on a tag.
   rpm:
@@ -166,13 +169,13 @@ jobs:
     if: needs.plan.outputs.rpm-run == 'true'
     uses: Open-Mixer/.github/.github/workflows/build-rpm.yml@openmixer-v1
     with:
-      package-name: plugin-qualification-records
+      package-name: plugin-qualification-db-base
       binary-names: ${{ needs.plan.outputs.rpm-names }}
       publish: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || inputs.publish == true }}
       # the records are data, built per architecture; no mod-host
       arch-matrix: ${{ needs.plan.outputs.rpm-arches }}
       needs-mod-host: false
-      # the reader's BuildRequires libomx-domain-devel comes from the channel
+      # the reader's BuildRequires libomx-contract-domain-devel comes from the channel
       channel-deps: true
       # the real build cycle with plugin-hostd: plugin-hostd builds on this reader,
       # and the base database's words are checked against plugin-hostd's domains (BuildRequires plugin-hostd-contract).
@@ -211,7 +214,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: plugin-qualification-records-rpms-fc${{ matrix.cell.fedora }}-${{ matrix.cell.arch }}
+          name: plugin-qualification-db-base-rpms-fc${{ matrix.cell.fedora }}-${{ matrix.cell.arch }}
           path: pkgs
 
       - uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1

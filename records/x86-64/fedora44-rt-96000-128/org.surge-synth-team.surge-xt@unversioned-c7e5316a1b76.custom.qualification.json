@@ -1,158 +1,250 @@
 {
- "schema": "plugin-qualify.qualification-record/1",
- "plugin": {
-  "format": "clap",
-  "id": "org.surge-synth-team.surge-xt"
- },
- "binary": {
-  "path": "Surge_XT.clap",
-  "sha256": "c7e5316a1b76d6f3136267e475d85108d534ce25b948af8a728608e351e6f98a",
-  "files": [
-   {
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "clap",
+    "id": "org.surge-synth-team.surge-xt"
+  },
+  "binary": {
     "path": "Surge_XT.clap",
     "sha256": "c7e5316a1b76d6f3136267e475d85108d534ce25b948af8a728608e351e6f98a",
-    "pinDigest": {
-     "scheme": "elf-load/1",
-     "sha256": "230fa7da527b3bfc7857cb53e5e6a4342c544e0fd1957ef07653e4653810066b"
-    }
-   }
-  ]
- },
- "verdicts": [
-  {
-   "host": "omx-clap-host",
-   "measured": false,
-   "rating": "unknown",
-   "qualified": false,
-   "hosting": "isolated",
-   "arm": "declaration",
-   "deciding": "probe.crashed",
-   "reasons": [
+    "files": [
+      {
+        "path": "Surge_XT.clap",
+        "sha256": "c7e5316a1b76d6f3136267e475d85108d534ce25b948af8a728608e351e6f98a",
+        "pinDigest": {
+          "scheme": "elf-load/1",
+          "sha256": "230fa7da527b3bfc7857cb53e5e6a4342c544e0fd1957ef07653e4653810066b"
+        }
+      }
+    ]
+  },
+  "verdicts": [
     {
-     "dimension": "rtSafety",
-     "rating": "unknown",
-     "code": "probe.crashed",
-     "params": {}
-    }
-   ]
-  }
- ],
- "tiers": {
-  "isolated": {
-   "host": "omx-clap-host",
-   "measured": false,
-   "qualified": false,
-   "rating": "unknown",
-   "deciding": "probe.crashed"
-  },
-  "offeredOn": [],
-  "dimmed": "omx-clap-host: probe.crashed"
- },
- "cost": [
-  {
-   "host": "omx-clap-host",
-   "rate": 48000,
-   "quantum": 128,
-   "reasons": [
+      "host": "omx-clap-host",
+      "measured": true,
+      "rating": "unsuitable",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "probe.crashed",
+      "reasons": [
+        {
+          "dimension": "stability",
+          "rating": "unsuitable",
+          "code": "probe.crashed",
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGSEGV"
+          }
+        }
+      ]
+    },
     {
-     "dimension": "cost",
-     "rating": "unknown",
-     "code": "hosting.cost.unmeasured-at-rate-and-quantum",
-     "params": {
-      "rate": 48000,
-      "quantum": 128
-     }
+      "host": "openmixer-pi-4gb",
+      "measured": true,
+      "rating": "unsuitable",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "probe.crashed",
+      "reasons": [
+        {
+          "dimension": "stability",
+          "rating": "unsuitable",
+          "code": "probe.crashed",
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGSEGV"
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "measured": true,
+      "rating": "unsuitable",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "probe.crashed",
+      "reasons": [
+        {
+          "dimension": "stability",
+          "rating": "unsuitable",
+          "code": "probe.crashed",
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGSEGV"
+          }
+        }
+      ]
     }
-   ]
-  }
- ],
- "measurements": {
-  "grid": [
-   {
-    "rate": 96000,
-    "quantum": 128,
-    "outcome": "probe.crashed",
-    "latency": {
-     "unmeasuredReason": "probe-crashed",
-     "code": "hosting.latency.unmeasured"
-    }
-   }
-  ]
- },
- "notMeasured": [
-  {
-   "dimension": "stability",
-   "code": "hosting.stability.unsoaked"
-  }
- ],
- "tool": {
-  "runner": "plugin-hostd-probe 0.20.0",
-  "child": "clap-qualify"
- },
- "measuredAt": "2026-11-09T20:39:08+00:00",
- "latencyLineMs": 5,
- "rules": "plugin-qualify-rules/0.20",
- "probe": {
-  "file": "org.surge-synth-team.surge-xt@unversioned-c7e5316a1b76.custom.probe.json",
-  "sha256": "0bf31c2c141d6a681195eca6e44456f8a61571a323a99246098b07fb4e7e6f90",
-  "bytes": 13724,
-  "protocol": {
-   "name": "plugin-hostd.probe-protocol",
-   "version": 1
-  },
-  "reason": "on-request",
-  "outcome": "probe.crashed",
-  "complete": false,
-  "machineClass": {
-   "arch": "x86_64",
-   "family": "amd",
-   "coreBand": "9-16",
-   "clockBand": "4.5GHz+",
-   "preemptRt": false,
-   "cstatesLimited": false
-  },
-  "meetsProtocol": false,
-  "ends": [
-   {
-    "step": "lifecycle",
-    "outcome": "probe.crashed",
-    "signal": "SIGSEGV"
-   }
   ],
-  "load": {
-   "loadavg1": 33.47,
-   "cores": 3
-  }
- },
- "run": {
-  "id": "20261109T203908Z-800-91689630",
-  "steps": [
-   {
-    "step": "scan",
-    "result": "ok"
-   },
-   {
-    "step": "describe",
-    "result": "ok"
-   },
-   {
-    "step": "probe",
-    "result": "probe.crashed"
-   },
-   {
-    "step": "isolated",
-    "result": "isolated",
-    "figures": {
-     "latencyFrames": 0,
-     "cpuPercent": 7,
-     "xruns": 9,
-     "midiInputsLinked": 1
+  "tiers": {
+    "isolated": {
+      "host": "omx-clap-host",
+      "measured": true,
+      "qualified": false,
+      "rating": "unsuitable",
+      "deciding": "probe.crashed"
+    },
+    "offeredOn": [],
+    "dimmed": "omx-clap-host: probe.crashed"
+  },
+  "cost": [
+    {
+      "host": "omx-clap-host",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unknown",
+          "code": "hosting.cost.unmeasured-at-rate-and-quantum",
+          "params": {
+            "rate": 48000,
+            "quantum": 128
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-4gb",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unknown",
+          "code": "hosting.cost.unmeasured-at-rate-and-quantum",
+          "params": {
+            "rate": 48000,
+            "quantum": 128
+          }
+        }
+      ]
+    },
+    {
+      "host": "openmixer-pi-8gb",
+      "rate": 48000,
+      "quantum": 128,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unknown",
+          "code": "hosting.cost.unmeasured-at-rate-and-quantum",
+          "params": {
+            "rate": 48000,
+            "quantum": 128
+          }
+        }
+      ]
     }
-   },
-   {
-    "step": "pool",
-    "result": "not-asked"
-   }
-  ]
- }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 96000,
+        "quantum": 128,
+        "outcome": "probe.crashed",
+        "latency": {
+          "unmeasuredReason": "probe-crashed",
+          "code": "hosting.latency.unmeasured"
+        }
+      }
+    ]
+  },
+  "notMeasured": [
+    {
+      "dimension": "stability",
+      "code": "hosting.stability.unsoaked"
+    }
+  ],
+  "tool": {
+    "runner": "plugin-hostd-probe 0.20.0",
+    "child": "clap-qualify"
+  },
+  "measuredAt": "2026-11-09T20:39:08+00:00",
+  "latencyLineMs": 5,
+  "rules": "plugin-qualify-rules/0.20",
+  "probe": {
+    "file": "org.surge-synth-team.surge-xt@unversioned-c7e5316a1b76.custom.probe.json",
+    "sha256": "0bf31c2c141d6a681195eca6e44456f8a61571a323a99246098b07fb4e7e6f90",
+    "bytes": 13724,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.crashed",
+    "complete": false,
+    "machineClass": {
+      "arch": "x86_64",
+      "family": "amd",
+      "coreBand": "9-16",
+      "clockBand": "4.5GHz+",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "ends": [
+      {
+        "step": "lifecycle",
+        "outcome": "probe.crashed",
+        "signal": "SIGSEGV"
+      }
+    ],
+    "load": {
+      "loadavg1": 33.47,
+      "cores": 3
+    }
+  },
+  "run": {
+    "id": "20261109T203908Z-800-91689630",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.crashed"
+      },
+      {
+        "step": "isolated",
+        "result": "isolated",
+        "figures": {
+          "latencyFrames": 0,
+          "cpuPercent": 7,
+          "xruns": 9,
+          "midiInputsLinked": 1
+        }
+      },
+      {
+        "step": "pool",
+        "result": "not-asked"
+      }
+    ]
+  },
+  "crash": {
+    "step": "lifecycle",
+    "signal": "SIGSEGV",
+    "reproducer": "plugin-hostd-probe run --rates 96000 --quantum 512 --blocks 512 --wall-s 120 --out repro.probe.json --log repro.stderr.log /usr/lib64/clap/Surge_XT.clap org.surge-synth-team.surge-xt"
+  },
+  "rejudged": {
+    "at": "2026-12-11T00:00:00.000Z",
+    "by": "plugin-qualify 0.26.0",
+    "figures": {
+      "tool": {
+        "runner": "plugin-hostd-probe 0.20.0",
+        "child": "clap-qualify"
+      },
+      "measuredAt": "2026-11-09T20:39:08+00:00",
+      "runId": "20261109T203908Z-800-91689630"
+    }
+  }
 }

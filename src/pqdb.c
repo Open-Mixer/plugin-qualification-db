@@ -3,12 +3,13 @@
 /* The qualification store's reader (this repository's qualification store spec, sections 2, 3, 4 and 6).
  * It reads no environment variable: the command and the tests do. Never called from a real-time path. */
 #define _GNU_SOURCE
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
 #include "pqdb_internal.h"
 #include "pqdb_record.h"
 #include "pqdb_sql.h"   /* PQDB_DDL and the migrations, generated from schema/ by the Makefile */
 
-#include <omxcontract/omx_domain.h>
+#include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
+#include <omx-contract/domain.h>
 #include <sqlite3.h>
 #include <plugin-db/pin.h>   /* the digest of a file, elf-load/1 and file/1: the rehash of 3 to 4 */
 
@@ -34,6 +35,10 @@
 /* the statuses: negative, named by pqdb_code(); a callback of pqdb_each returns a positive value of its own */
 enum { S_OK = 0, S_UNREADABLE = -1, S_NOT_A_STORE = -2, S_SCHEMA_MISMATCH = -3, S_SCHEMA_OTHER = -4,
        S_DOMAIN_TOO_OLD = -5, S_WORD_UNKNOWN = -6, S_HOT_JOURNAL = -7, S_BUSY = -8, S_CONTRACT = -9, S_LAYER = -10 };
+/* the exit of a function whose POST is S_OK or a refusal: never a positive status (checked) */
+#define RET_POST_STATUS(expr) do { int st_ = (expr); OMXC_POST(st_ <= S_OK); return st_; } while (0)
+/* the exit of a walk: 0, a callback's own positive value, or a status of this reader (checked) */
+#define RET_POST_WALK(expr) do { int st_ = (expr); OMXC_POST(st_ >= S_LAYER); return st_; } while (0)
 static const char *const CODES[] = {
     NULL, "qualification-db.unreadable", "qualification-db.not-a-store",
     "qualification-db.schema-mismatch", "qualification-db.schema-other", "qualification-db.domain-too-old",
@@ -58,11 +63,15 @@ const char *pqdb_message(const pqdb *db)
     return db->msg[0] ? db->msg : NULL;
 }
 
+/** The name of a status (pqdb.h).
+ * PRE: none: any int is a status or not one.
+ * POST: NULL for 0, a positive value, a status below S_LAYER (the writer's refusals, named in err->code) and S_CONTRACT
+ *       (the loader's own code is in the error's code); otherwise the status's "qualification-db.<name>" (checked). */
 const char *pqdb_code(int status)
 {
-    if (status >= 0 || status < S_LAYER)
-        return NULL;
-    return CODES[-status];   /* NULL for S_CONTRACT: the loader's own code is in the error's code */
+    const char *code = status >= 0 || status < S_LAYER ? NULL : CODES[-status];
+    OMXC_POST(!code || strncmp(code, "qualification-db.", 17) == 0);
+    return code;
 }
 
 static int fail(pqdb_error *err, int status, const char *fmt, ...)
@@ -206,8 +215,14 @@ static void domains_close(domains *ds)
     ds->n = 0;
 }
 
+/** Open every domain the store was checked against (store_domain), at the version it records.
+ * PRE: db is an open store, path names it, ds is the caller's (checked); cdir NULL means the installed contract.
+ * POST: S_OK with ds holding one open domain per store_domain row; otherwise ds holds none and err names the refusal,
+ *       its words copied before the row they come from is released (checked). */
 static int open_domains(sqlite3 *db, const char *path, const char *cdir, domains *ds, pqdb_error *err)
 {
+    int status;
+    OMXC_PRE(db && path && ds);
     sqlite3_stmt *st;
     int rc = sqlite3_prepare_v2(db, "SELECT domain, version FROM store_domain ORDER BY domain", -1, &st, NULL);
     if (rc != SQLITE_OK)
@@ -223,21 +238,25 @@ static int open_domains(sqlite3 *db, const char *path, const char *cdir, domains
         }
         lrc = cdir ? omx_domain_open_at(cdir, name, ver, &ds->d[ds->n], &e) : omx_domain_open(name, ver, &ds->d[ds->n], &e);
         if (lrc != 0) {
-            int too_old = lrc == OMX_CONTRACT_CODE_PACKAGE_TOO_OLD;
-            domains_close(ds); sqlite3_finalize(st);
-            if (too_old)
-                return fail(err, S_DOMAIN_TOO_OLD, "%s was checked against the domain %s at %s: %s", path, name, ver, e.message);
-            if (err) {
-                err->code = e.code;
-                snprintf(err->message, sizeof err->message, "%s: %s", path, e.message);
+            if (lrc == OMX_CONTRACT_CODE_PACKAGE_TOO_OLD)       /* name and ver live in st: written before it goes */
+                status = fail(err, S_DOMAIN_TOO_OLD, "%s was checked against the domain %s at %s: %s", path, name, ver, e.message);
+            else {
+                status = S_CONTRACT;
+                if (err) {
+                    err->code = e.code;
+                    snprintf(err->message, sizeof err->message, "%s: %s", path, e.message);
+                }
             }
-            return S_CONTRACT;
+            domains_close(ds); sqlite3_finalize(st);
+            OMXC_POST(ds->n == 0);
+            return status;
         }
         snprintf(ds->name[ds->n], 64, "%s", name);
         ds->n++;
     }
     sqlite3_finalize(st);
     if (rc != SQLITE_DONE) { domains_close(ds); return fail_sql(err, db, path, "cannot read store_domain"); }
+    OMXC_POST(ds->n >= 0 && ds->n <= 16);
     return S_OK;
 }
 
@@ -738,34 +757,72 @@ out:
     return st;
 }
 
-/* the step of a layer at `from` to PQDB_SCHEMA_VERSION, NULL for none */
-static const char *step_of(int from)
+/* the steps the store has, schema/migrations/<from>-to-<to>.sql, one from each version: a layer reaches
+ * PQDB_SCHEMA_VERSION by them in order (1, 2, 3 and 4 through 5, then 5 to 6, then 6 to 7; spec
+ * section 3.6) */
+static const struct { int from, to; const char *sql; } STEPS[] = {
+    { 1, 5, PQDB_MIGRATION_1_TO_5 }, { 2, 5, PQDB_MIGRATION_2_TO_5 }, { 3, 5, PQDB_MIGRATION_3_TO_5 },
+    { 4, 5, PQDB_MIGRATION_4_TO_5 }, { 5, 6, PQDB_MIGRATION_5_TO_6 }, { 6, 7, PQDB_MIGRATION_6_TO_7 },
+};
+#define MAX_STEPS 4
+
+/** The steps of a layer at `from`, in the order they run, into step[].
+ * PRE: step is given (checked).
+ * POST: n >= 1 and step[0..n-1] the steps from `from` whose last ends at PQDB_SCHEMA_VERSION, each starting where the one
+ *       before ended (checked as it is built); or 0 when no chain of steps takes `from` there (the layer is refused);
+ *       never more than MAX_STEPS (checked). */
+static int steps_of(int from, const char *step[MAX_STEPS])
 {
-    return PQDB_SCHEMA_VERSION != 5 ? NULL : from == 1 ? PQDB_MIGRATION_1_TO_5 : from == 2 ? PQDB_MIGRATION_2_TO_5
-         : from == 3 ? PQDB_MIGRATION_3_TO_5 : from == 4 ? PQDB_MIGRATION_4_TO_5 : NULL;
+    int n = 0, at = from, ok = 1;
+    OMXC_PRE(step != NULL);
+    while (ok && at < PQDB_SCHEMA_VERSION) {
+        int next = -1;
+        for (size_t i = 0; i < sizeof STEPS / sizeof *STEPS; i++)
+            if (STEPS[i].from == at) {
+                if (n == MAX_STEPS || STEPS[i].to <= at) {
+                    ok = 0;
+                    break;
+                }
+                step[n++] = STEPS[i].sql;
+                next = STEPS[i].to;
+                break;
+            }
+        if (next < 0)
+            ok = 0;
+        else
+            at = next;
+    }
+    n = ok && at == PQDB_SCHEMA_VERSION ? n : 0;
+    OMXC_POST(n >= 0 && n <= MAX_STEPS);
+    return n;
 }
 
-/* a layer at `from` taken to PQDB_SCHEMA_VERSION over the open handle `db`, as tools/qualification_db.py migrate does
- * it: in one transaction every table T moved aside to v1_T and given the columns of the new T it lacks, the step run over
- * the v1_ tables, the DDL run, every row copied column by column, the v1_ tables dropped, and the foreign keys, the store
- * (a `user` layer's or the base's) and every word checked against the installed domains before COMMIT; any failure rolls
- * back and leaves the layer as it was. `path` names the layer in what is said */
+/** A layer at `from` taken to PQDB_SCHEMA_VERSION over the open handle `db`, as tools/qualification_db.py migrate does
+ * it: in one transaction every table T moved aside to v1_T and given the columns of the new T it lacks, the steps of
+ * steps_of run over the v1_ tables in order (the rehash of 3 to 4 after the first, for a layer below 4), the DDL run,
+ * every row copied column by column, the v1_ tables dropped, and the foreign keys, the store (a `user` layer's or the
+ * base's) and every word checked against the installed domains before COMMIT. `path` names the layer in what is said.
+ * PRE: db and path are given (checked); `from` is the layer's user_version as read.
+ * POST: S_OK and the layer at PQDB_SCHEMA_VERSION (or left to the process that migrated it meanwhile); or a refusal with
+ *       err filled and the layer as it was (any failure rolls back); never a positive status (checked). */
 static int migrate_db(sqlite3 *db, const char *path, int from, int user, const char *cdir, const pqdb_search *search,
                       pqdb_error *err)
 {
-    const char *step = step_of(from);
+    const char *step[MAX_STEPS];
+    int nsteps = steps_of(from, step);
     sqlite3 *mem = NULL;
     domains ds;
     names old, tables, drop;
     int st, v = 0, got = 0, rc;
-    if (!step)
-        return fail(err, S_SCHEMA_OTHER, "%s: user_version %d, this reader reads %d and has no migration from %d", path,
-                    from, PQDB_SCHEMA_VERSION, from);
+    OMXC_PRE(db != NULL && path != NULL);
+    if (nsteps == 0)
+        RET_POST_STATUS(fail(err, S_SCHEMA_OTHER, "%s: user_version %d, this reader reads %d and has no migration from %d",
+                             path, from, PQDB_SCHEMA_VERSION, from));
     if (sqlite3_open_v2(":memory:", &mem, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK ||
         sqlite3_exec(mem, PQDB_DDL, NULL, NULL, NULL) != SQLITE_OK ||
         names_of(mem, "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid", &tables)) {
         sqlite3_close(mem);
-        return fail(err, S_UNREADABLE, "%s: the reader's DDL does not build", path);
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "%s: the reader's DDL does not build", path));
     }
     if ((st = exec_sql(db, "PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON; BEGIN EXCLUSIVE", path,
                        "cannot begin the migration", err)) != S_OK)
@@ -818,10 +875,12 @@ static int migrate_db(sqlite3 *db, const char *path, int from, int user, const c
         }
         sqlite3_finalize(c);
     }
-    if ((st = exec_sql(db, step, path, "the migration's step", err)) != S_OK)
-        goto rollback;
-    if (from < 4 && (st = rehash(db, path, search, err)) != S_OK)   /* the rehash is the step of 3 to 4 alone */
-        goto rollback;
+    for (int i = 0; i < nsteps; i++) {   /* the steps in order; the rehash belongs to the step of 3 to 4, inside the first */
+        if ((st = exec_sql(db, step[i], path, "the migration's step", err)) != S_OK)
+            goto rollback;
+        if (i == 0 && from < 4 && (st = rehash(db, path, search, err)) != S_OK)
+            goto rollback;
+    }
     for (int i = 0; i < old.n; i++) {
         char *q;
         int left = 0, g = 0;
@@ -887,27 +946,34 @@ rollback:
     sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
 out:
     sqlite3_close(mem);
-    return st;
+    RET_POST_STATUS(st);
 }
 
-/* the user layer at `from`, taken to PQDB_SCHEMA_VERSION in place: a backup copy beside it (<layer>.user_version-<from>),
- * then migrate_db over the file */
+/** The user layer at `from`, taken to PQDB_SCHEMA_VERSION in place: a backup copy beside it (<layer>.user_version-<from>),
+ * then migrate_db over the file.
+ * PRE: none: a NULL path is refused (unreadable), and a `from` no chain of steps takes to PQDB_SCHEMA_VERSION is refused
+ *      (schema-other), both before anything is written.
+ * POST: S_OK, the backup beside the layer and the layer at PQDB_SCHEMA_VERSION; or a refusal and the layer as it was;
+ *       never a positive status (checked). */
 static int migrate_user(const char *path, int from, const char *cdir, const pqdb_search *search, pqdb_error *err)
 {
     char bak[4200];
     sqlite3 *db = NULL, *copy = NULL;
     sqlite3_backup *b;
+    const char *step[MAX_STEPS];
     int st, rc;
-    if (!step_of(from))
-        return fail(err, S_SCHEMA_OTHER, "%s: user_version %d, this reader reads %d and has no migration from %d", path,
-                    from, PQDB_SCHEMA_VERSION, from);
+    if (!path)
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "the migration was given no layer"));
+    if (!steps_of(from, step))
+        RET_POST_STATUS(fail(err, S_SCHEMA_OTHER, "%s: user_version %d, this reader reads %d and has no migration from %d",
+                             path, from, PQDB_SCHEMA_VERSION, from));
     if (snprintf(bak, sizeof bak, "%s.user_version-%d", path, from) >= (int)sizeof bak)
-        return fail(err, S_UNREADABLE, "%s: the path is too long", path);
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "%s: the path is too long", path));
     if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
         st = fail(err, S_SCHEMA_OTHER, "%s: user_version %d, and this reader cannot open it to migrate it to %d: %s "
                   "(its writer migrates it)", path, from, PQDB_SCHEMA_VERSION, db ? sqlite3_errmsg(db) : "out of memory");
         sqlite3_close(db);
-        return st;
+        RET_POST_STATUS(st);
     }
     sqlite3_extended_result_codes(db, 1);
     sqlite3_busy_timeout(db, BUSY_MS);
@@ -916,7 +982,7 @@ static int migrate_user(const char *path, int from, const char *cdir, const pqdb
         st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, sqlite3_errmsg(copy));
         sqlite3_close(copy);
         sqlite3_close(db);
-        return st;
+        RET_POST_STATUS(st);
     }
     rc = sqlite3_backup_step(b, -1);
     sqlite3_backup_finish(b);
@@ -924,12 +990,12 @@ static int migrate_user(const char *path, int from, const char *cdir, const pqdb
         st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, sqlite3_errmsg(copy));
         sqlite3_close(copy);
         sqlite3_close(db);
-        return st;
+        RET_POST_STATUS(st);
     }
     sqlite3_close(copy);
     st = migrate_db(db, path, from, 1, cdir, search, err);
     sqlite3_close(db);
-    return st;
+    RET_POST_STATUS(st);
 }
 
 const char *pqdbi_ddl(void)
@@ -1204,7 +1270,7 @@ static const char *const SELECT =
     "r.pkg_format, r.pkg_name, r.pkg_version, r.pkg_release, r.pkg_distro, r.pkg_arch, "
     "c.rate, c.quantum, c.outcome, c.cost_median, c.cost_percentile_p, c.cost_percentile_value, "
     "c.latency_measured_frames, c.latency_declared_frames, c.mem_first_instance_kb, c.mem_per_instance_kb, "
-    "r.binary_path, r.layout_scheme, r.layout_sha256, r.tested_version, r.unpinnable "
+    "r.binary_path, r.layout_scheme, r.layout_sha256, r.tested_version, r.unpinnable, r.depth, r.under_load "
     "FROM cell c JOIN record r ON r.record_id = c.record_id JOIN plugin p ON p.plugin_id = r.plugin_id "
     "JOIN claim cl ON cl.plugin_id = r.plugin_id AND cl.offer = r.offer AND cl.host_class = r.host_class "
     "AND cl.rate = c.rate AND cl.quantum = c.quantum AND cl.record_id = r.record_id "
@@ -1221,20 +1287,27 @@ static const char *const SHADOWED =
     "SELECT 1 FROM record r JOIN plugin p ON p.plugin_id = r.plugin_id "
     "WHERE p.sha256 = ?1 AND p.format = ?2 AND p.uri = ?3 AND r.offer = ?4 AND r.host_class = ?5 LIMIT 1";
 
+/** The results of one layer for a query, each(result, ctx) in key order, a result `shadow_db` holds the key of skipped.
+ * PRE: none: an owner, h, layer, q or each that is NULL is refused (unreadable).
+ * POST: 0 after every result, each one's fields the claimed cell's and its record's (the marks of section 3.11 among
+ *       them); the first non-zero return of each; or a refusal status (owner->msg says a figure that is not finite);
+ *       never below this reader's statuses (checked). */
 static int walk_layer(pqdb *owner, sqlite3 *h, const char *layer, sqlite3 *shadow_db, const pqdb_query *q,
                       int (*each)(const pqdb_result *, void *), void *ctx)
 {
     sqlite3_stmt *st, *sh = NULL;
+    if (!owner || !h || !layer || !q || !each)
+        RET_POST_WALK(S_UNREADABLE);
     const char *qs[11] = { q->sha256, q->format, q->uri, q->offer, q->host_class, NULL, NULL, q->pkg_format, q->pkg_name,
                            q->pkg_version, q->pkg_release };
     const char *qs2[2] = { q->pkg_distro, q->pkg_arch };
     int rc, ret = 0;
     if (sqlite3_prepare_v2(h, SELECT, -1, &st, NULL) != SQLITE_OK)
-        return status_of(h);
+        RET_POST_WALK(status_of(h));
     if (shadow_db && sqlite3_prepare_v2(shadow_db, SHADOWED, -1, &sh, NULL) != SQLITE_OK) {
         ret = status_of(shadow_db);
         sqlite3_finalize(st);
-        return ret;
+        RET_POST_WALK(ret);
     }
     for (int i = 0; i < 11; i++)
         if (i != 5 && i != 6 && qs[i])
@@ -1297,6 +1370,8 @@ static int walk_layer(pqdb *owner, sqlite3 *h, const char *layer, sqlite3 *shado
         r.layout_sha256 = (const char *)sqlite3_column_text(st, 24);
         r.tested_version = (const char *)sqlite3_column_text(st, 25);
         r.unpinnable = sqlite3_column_int(st, 26) == 1;
+        r.depth = (const char *)sqlite3_column_text(st, 27);
+        r.under_load = sqlite3_column_int(st, 28) == 1;
         if ((ret = each(&r, ctx)) != 0)
             break;
     }
@@ -1304,19 +1379,27 @@ static int walk_layer(pqdb *owner, sqlite3 *h, const char *layer, sqlite3 *shado
         ret = status_of(h);
     sqlite3_finalize(sh);
     sqlite3_finalize(st);
-    return ret;
+    RET_POST_WALK(ret);
 }
 
+/** Walk every result the query matches (pqdb.h).
+ * PRE: db is an open handle, q a query and each a callback (checked: a NULL is the caller's fault, never a refusal).
+ * POST: 0 when the walk ran to its end, S_LAYER for a layer name other than user or base, a refusal status, or the
+ *       first non-zero return of each, which stopped the walk. Checked: a named layer walks that layer alone, no name
+ *       walks both. */
 int pqdb_each(const pqdb *db, const pqdb_query *q, int (*each)(const pqdb_result *, void *), void *ctx)
 {
     int ret = 0, want_user = 1, want_base = 1;
-    sqlite3 *shadow = db->user;
+    sqlite3 *shadow;
+    OMXC_PRE(db && q && each);
+    shadow = db->user;
     if (q->layer) {
         /* a named layer is that layer's records alone, none shadowed (section 8, change 3, case 19) */
         if (strcmp(q->layer, "user") == 0) want_base = 0;
         else if (strcmp(q->layer, "base") == 0) want_user = 0, shadow = NULL;
         else return S_LAYER;
     }
+    OMXC_POST(want_user + want_base == (q->layer ? 1 : 2));
     if (want_user && db->user && (ret = walk_layer((pqdb *)db, db->user, "user", NULL, q, each, ctx)) != 0)
         return ret;
     return want_base && db->base ? walk_layer((pqdb *)db, db->base, "base", shadow, q, each, ctx) : 0;

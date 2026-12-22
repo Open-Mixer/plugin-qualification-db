@@ -1,0 +1,10 @@
+{
+  "package": {
+    "format": "deb",
+    "name": "plugin-qualify",
+    "version": "0.25.0",
+    "release": null,
+    "distro": "trixie",
+    "arch": "arm64"
+  }
+}

@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 """The pre and post conditions of the C writer, through its command (pqdb_put, pqdb_put_no_figures, pqdb_delete,
-pqdb_put_base; this repository's qualification store spec, section 6.1).
+pqdb_put_base; this repository's qualification store spec, sections 6.1 and 3.11).
 
     test_writer.py <plugin-qualification-db> <contract-dir>
 
 Each case states one condition: a refused word is refused by name and writes nothing (no file, no directory, an
 existing layer unchanged); a record put twice is one record; a delete of a key the layer does not hold, or of a layer
 that is not there, changes nothing; a record with no figures needs its reason; the records of a set go into a base in
-their order and a refusal names the record's file. The record is the first of a real set of records/.
+their order and a refusal names the record's file; every record carries the marks of its run (depth, under_load), and
+a call without them, or with a depth no item holds or an under_load that is not 0 or 1, is refused. The record is the
+first of a real set of records/.
 """
 import contextlib
 import json
@@ -19,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,6 +29,8 @@ REPO = os.path.dirname(HERE)
 SET = ("x86-64", "fedora44-192000-128")
 CMD = CDIR = None
 NAME = "plugin-qualification-db: refused: "
+with open(os.path.join(REPO, "schema", "qualification.sql"), encoding="utf-8") as _f:
+    VERSION = int(re.search(r"^-- The qualification store, user_version (\d+)", _f.read(), re.M).group(1))
 
 
 def records():
@@ -64,8 +69,9 @@ class Writer(unittest.TestCase):
     def cmd(self, *args, stdin=b""):
         return subprocess.run([CMD, *args, "--contract-dir", CDIR], input=stdin, capture_output=True)
 
-    def put(self, data=None, offer=None, host_class=SET[0]):
-        return self.cmd("put", "--scope", "user", "--offer", offer or self.offer, "--host-class", host_class,
+    def put(self, data=None, offer=None, host_class=SET[0], depth="full", under_load="0"):
+        marks = ([] if depth is None else ["--depth", depth]) + ([] if under_load is None else ["--under-load", under_load])
+        return self.cmd("put", "--scope", "user", "--offer", offer or self.offer, "--host-class", host_class, *marks,
                         "--root", self.root, stdin=self.data if data is None else data)
 
     def refused(self, r, name):
@@ -89,7 +95,40 @@ class Writer(unittest.TestCase):
         self.assertEqual(rows(self.layer, "SELECT count(*) FROM record"), [(1,)])
         self.assertEqual(rows(self.layer, "SELECT count(*) FROM claim"), [(len(self.rec["measurements"]["grid"]),)])
         self.assertEqual(rows(self.layer, "SELECT user_layer FROM store_info"), [(1,)])
-        self.assertEqual(rows(self.layer, "PRAGMA user_version"), [(5,)])
+        self.assertEqual(rows(self.layer, "PRAGMA user_version"), [(VERSION,)])
+        self.assertEqual(rows(self.layer, "SELECT depth, under_load FROM record"), [("full", 0)])
+
+    # ---- the marks of a run (section 3.11) ----
+    def test_a_quick_record_under_load_carries_its_marks(self):
+        r = self.put(depth="quick", under_load="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(rows(self.layer, "SELECT depth, under_load FROM record"), [("quick", 1)])
+        self.assertIn(("record", "depth", "qualification", "QUALIFICATION_DEPTHS"),
+                      rows(self.layer, "SELECT tbl, col, domain, item FROM word_check"))
+
+    def test_a_full_record_replaces_the_quick_one_and_its_marks(self):
+        self.assertEqual(self.put(depth="quick", under_load="1").returncode, 0)
+        self.assertEqual(self.put(depth="full", under_load="0").returncode, 0)
+        self.assertEqual(rows(self.layer, "SELECT depth, under_load FROM record"), [("full", 0)])
+
+    def test_a_depth_no_item_holds_is_refused_and_writes_nothing(self):
+        r = self.put(depth="deep")
+        self.refused(r, "word-unknown")
+        self.assertIn("depth", r.stderr.decode())
+        self.assertFalse(os.path.exists(self.root), "a refusal made the layer's directory")
+
+    def test_an_under_load_that_is_not_0_or_1_is_refused_and_writes_nothing(self):
+        for v in ("2", "-1", "yes", ""):
+            r = self.put(under_load=v)
+            self.refused(r, "field-type")
+            self.assertIn("under_load", r.stderr.decode())
+        self.assertFalse(os.path.exists(self.root), "a refusal made the layer's directory")
+
+    def test_a_put_without_the_marks_is_a_usage_error(self):
+        for marks in ({"depth": None}, {"under_load": None}):
+            r = self.put(**marks)
+            self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertFalse(os.path.exists(self.root))
 
     def test_put_twice_is_one_record(self):
         self.assertEqual(self.put().returncode, 0)
@@ -206,8 +245,8 @@ class Writer(unittest.TestCase):
                        SET)
         return path
 
-    def put_base(self, base, names, docs, set_=None):
-        return self.cmd("put", "--base", base, "--set", set_ or "/".join(SET), *names, stdin=b"\n".join(docs))
+    def put_base(self, base, names, docs, set_=None, marks=("--depth", "full", "--under-load", "0")):
+        return self.cmd("put", "--base", base, "--set", set_ or "/".join(SET), *marks, *names, stdin=b"\n".join(docs))
 
     def test_the_records_of_a_set_go_into_the_base_in_their_order(self):
         base = self.base()
@@ -220,6 +259,23 @@ class Writer(unittest.TestCase):
         self.assertEqual([g[0] for g in got], names)
         self.assertEqual({(g[1], g[2]) for g in got}, {(1, SET[0])})
         self.assertEqual(rows(base, "SELECT count(*) FROM claim"), [(0,)])
+        self.assertEqual(rows(base, "SELECT DISTINCT depth, under_load FROM record"), [("full", 0)])
+
+    def test_the_records_of_a_set_carry_the_marks_given(self):
+        base = self.base()
+        d, files = records()
+        r = self.put_base(base, files[:2], [read(os.path.join(d, f)) for f in files[:2]],
+                          marks=("--depth", "quick", "--under-load", "1"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(rows(base, "SELECT depth, under_load FROM record"), [("quick", 1), ("quick", 1)])
+
+    def test_a_set_without_the_marks_or_with_wrong_ones_writes_nothing(self):
+        base = self.base()
+        before = dump(base)
+        self.assertEqual(self.put_base(base, [self.file], [self.data], marks=("--depth", "full")).returncode, 2)
+        self.refused(self.put_base(base, [self.file], [self.data], marks=("--depth", "deep", "--under-load", "0")), "word-unknown")
+        self.refused(self.put_base(base, [self.file], [self.data], marks=("--depth", "full", "--under-load", "2")), "field-type")
+        self.assertEqual(dump(base), before)
 
     def test_a_refused_record_of_a_set_is_named_and_the_set_writes_nothing(self):
         base = self.base()

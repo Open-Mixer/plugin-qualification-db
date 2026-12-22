@@ -1,0 +1,186 @@
+{
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "clap",
+    "id": "org.openmixer.eq16"
+  },
+  "binary": {
+    "path": "omx-eq16.clap",
+    "sha256": "0dee492fca0f1f5e7a06400d8fdeb76a4bc1473816c0572f751e0e520498ae85",
+    "files": [
+      {
+        "path": "omx-eq16.clap",
+        "sha256": "0dee492fca0f1f5e7a06400d8fdeb76a4bc1473816c0572f751e0e520498ae85"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "3c6ae3f0822f82f5f8c4f5ef23a9dcf360c1dfc15a284e7ee1f9cd628fcd3479"
+    }
+  },
+  "hostExtensions": [
+    "clap.log",
+    "clap.thread-check",
+    "clap.latency",
+    "clap.params",
+    "clap.audio-ports",
+    "clap.state",
+    "clap.note-ports",
+    "clap.note-name",
+    "clap.voice-info",
+    "clap.event-registry",
+    "clap.timer-support",
+    "clap.posix-fd-support",
+    "clap.thread-pool",
+    "clap.tail",
+    "clap.surround/4",
+    "clap.ambisonic/3",
+    "clap.audio-ports-config"
+  ],
+  "verdicts": [
+    {
+      "host": "openmixer-console",
+      "measured": true,
+      "rating": "suitable",
+      "qualified": true,
+      "hosting": "in-process",
+      "arm": "declaration",
+      "reasons": [
+        {
+          "dimension": "rtSafety",
+          "rating": "suitable",
+          "code": "hosting.rt-safety.clean-under-sweep",
+          "params": {
+            "blocks": 1536
+          }
+        },
+        {
+          "dimension": "memory",
+          "rating": "suitable",
+          "code": "hosting.memory.within-ceiling",
+          "params": {
+            "perInstanceKb": 16,
+            "firstInstanceKb": 592,
+            "ceilingKb": 4194304,
+            "consoleCeilingKb": 16777216
+          }
+        }
+      ]
+    }
+  ],
+  "tiers": {
+    "inProcess": {
+      "host": "openmixer-console",
+      "measured": true,
+      "qualified": true,
+      "rating": "suitable"
+    },
+    "offeredOn": [
+      "in-process"
+    ]
+  },
+  "cost": [
+    {
+      "host": "openmixer-console",
+      "rate": 96000,
+      "quantum": 256,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "conditional",
+          "code": "hosting.cost.spiky-tail",
+          "params": {
+            "tailRatio": 6.490965897759756,
+            "ceiling": 4
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 96000,
+        "quantum": 256,
+        "outcome": "probe.ok",
+        "latency": {
+          "declaredFrames": 0,
+          "measuredFrames": 0
+        },
+        "cost": {
+          "median": 15.043,
+          "percentile": {
+            "p": 95,
+            "value": 97.6436
+          },
+          "blocks": 512,
+          "warmupBlocks": 64
+        },
+        "memory": {
+          "afterInstantiateKb": 336,
+          "afterActivateKb": 592,
+          "atRestKb": 592,
+          "secondInstanceKb": 16,
+          "firstInstanceKb": 592,
+          "perInstanceKb": 16
+        },
+        "latencyMs": 0
+      }
+    ]
+  },
+  "tool": {
+    "runner": "plugin-hostd-probe 0.25.0",
+    "child": "clap-qualify",
+    "interposer": "rt_interpose.so"
+  },
+  "measuredAt": "2026-12-20T12:18:05+00:00",
+  "latencyLineMs": 5,
+  "rules": "plugin-qualify-rules/0.25",
+  "probe": {
+    "file": "org.openmixer.eq16@unversioned-0dee492fca0f.default.probe.json",
+    "sha256": "04ef863f9f9c18eac7b3c2df437da3b87065b1d480ea10a7a53d548046f14a5f",
+    "bytes": 9682,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.ok",
+    "complete": true,
+    "machineClass": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "load": {
+      "loadavg1": 1.13,
+      "cores": 4
+    }
+  },
+  "run": {
+    "id": "20261220T121805Z-1d5d5-d7a54d10",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.ok"
+      },
+      {
+        "step": "rt-safety",
+        "result": "safe"
+      }
+    ]
+  },
+  "notMeasured": []
+}

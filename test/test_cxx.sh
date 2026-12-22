@@ -9,5 +9,5 @@ if ! command -v g++ >/dev/null 2>&1; then
     echo "skip   PQDB_QUERY_ANY as C++11: no g++"
     exit 0
 fi
-g++ -std=c++11 -pedantic-errors -Wall -Wextra -Werror -Iinclude test/test_cxx.cc -o "$build/test_cxx" || { echo "not ok PQDB_QUERY_ANY as C++11: does not compile"; exit 1; }
+g++ -std=c++11 -pedantic-errors -Wall -Wextra -Werror ${PQDB_H:+-I"$(dirname "$(dirname "$PQDB_H")")"} test/test_cxx.cc -o "$build/test_cxx" || { echo "not ok PQDB_QUERY_ANY as C++11: does not compile"; exit 1; }
 "$build/test_cxx"

@@ -1,0 +1,66 @@
+{
+  "package": {
+    "format": "deb",
+    "name": "omx-plugins-clap",
+    "version": "0.22.11",
+    "release": null,
+    "distro": "trixie",
+    "arch": "arm64"
+  },
+  "resourceHints": {
+    "declared": 56,
+    "hints": [
+      {
+        "hint": "footprint-at-rest",
+        "unit": "bytes",
+        "declared": null,
+        "measured": null,
+        "verdict": "unknown"
+      },
+      {
+        "hint": "footprint-per-voice",
+        "unit": "bytes",
+        "declared": null,
+        "measured": null,
+        "verdict": "unknown"
+      },
+      {
+        "hint": "shared-load",
+        "unit": "bytes",
+        "declared": null,
+        "measured": null,
+        "verdict": "unknown"
+      },
+      {
+        "hint": "threads-spawned",
+        "unit": "count",
+        "declared": 0,
+        "measured": 0,
+        "verdict": "agrees",
+        "rate": 48000,
+        "quantum": 128
+      },
+      {
+        "hint": "streams-from-disk",
+        "unit": "flag",
+        "declared": false,
+        "measured": null,
+        "verdict": "unmeasured"
+      },
+      {
+        "hint": "opens-sockets",
+        "unit": "flag",
+        "declared": false,
+        "measured": null,
+        "verdict": "unmeasured"
+      },
+      {
+        "hint": "activate-time",
+        "unit": "ms",
+        "declared": null,
+        "measured": null,
+        "verdict": "unknown"
+      }
+    ]
+  }
+}

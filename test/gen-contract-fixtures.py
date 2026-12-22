@@ -55,7 +55,9 @@ WORDS = {
         "QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS": ["voices-unknown", "not-attempted"],
         "QUALIFICATION_MEASUREMENT_VOICE_BASES": ["declared", "probe"],
         "QUALIFICATION_STEP_RESULTS": ["ok", "safe", "unsafe", "refused", "not-asked", "isolated", "not-run", "off", "cores"],
-        "QUALIFICATION_GROUPABLE_CONDITIONAL_CODES": ["hosting.rt-safety.own-threads"]}),
+        "QUALIFICATION_GROUPABLE_CONDITIONAL_CODES": ["hosting.rt-safety.own-threads"],
+        # how deep a record's run went (record.depth, user_version 6): the words of the qualification domain's item
+        "QUALIFICATION_DEPTHS": ["quick", "full"]}),
 }
 
 def camel(w):

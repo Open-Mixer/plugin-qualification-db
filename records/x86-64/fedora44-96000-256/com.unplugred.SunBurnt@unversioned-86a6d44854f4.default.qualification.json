@@ -1,148 +1,168 @@
 {
- "schema": "plugin-qualify.qualification-record/1",
- "plugin": {
-  "format": "clap",
-  "id": "com.unplugred.SunBurnt"
- },
- "binary": {
-  "path": "SunBurnt.clap",
-  "sha256": "86a6d44854f461a0048b0deaceee8ef67eda598f23225b32d33cdcba4fee4f70",
-  "files": [
-   {
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "clap",
+    "id": "com.unplugred.SunBurnt"
+  },
+  "binary": {
     "path": "SunBurnt.clap",
     "sha256": "86a6d44854f461a0048b0deaceee8ef67eda598f23225b32d33cdcba4fee4f70",
-    "pinDigest": {
-     "scheme": "elf-load/1",
-     "sha256": "c1280a0091f5834b31b97cc9fccd7fb6479e63ec1616b0df5a8dd4d98887f5b0"
-    }
-   }
-  ]
- },
- "verdicts": [
-  {
-   "host": "openmixer-console",
-   "measured": false,
-   "rating": "unknown",
-   "qualified": false,
-   "hosting": "isolated",
-   "arm": "declaration",
-   "deciding": "probe.crashed",
-   "reasons": [
+    "files": [
+      {
+        "path": "SunBurnt.clap",
+        "sha256": "86a6d44854f461a0048b0deaceee8ef67eda598f23225b32d33cdcba4fee4f70",
+        "pinDigest": {
+          "scheme": "elf-load/1",
+          "sha256": "c1280a0091f5834b31b97cc9fccd7fb6479e63ec1616b0df5a8dd4d98887f5b0"
+        }
+      }
+    ]
+  },
+  "verdicts": [
     {
-     "dimension": "rtSafety",
-     "rating": "unknown",
-     "code": "probe.crashed",
-     "params": {}
+      "host": "openmixer-console",
+      "measured": true,
+      "rating": "unsuitable",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "probe.crashed",
+      "reasons": [
+        {
+          "dimension": "stability",
+          "rating": "unsuitable",
+          "code": "probe.crashed",
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
+        }
+      ]
     }
-   ]
-  }
- ],
- "tiers": {
-  "inProcess": {
-   "host": "openmixer-console",
-   "measured": false,
-   "qualified": false,
-   "rating": "unknown",
-   "deciding": "probe.crashed"
-  },
-  "offeredOn": [],
-  "dimmed": "openmixer-console: probe.crashed"
- },
- "cost": [
-  {
-   "host": "openmixer-console",
-   "rate": 96000,
-   "quantum": 1024,
-   "reasons": [
-    {
-     "dimension": "cost",
-     "rating": "unknown",
-     "code": "hosting.cost.unmeasured-at-rate-and-quantum",
-     "params": {
-      "rate": 96000,
-      "quantum": 1024
-     }
-    }
-   ]
-  }
- ],
- "measurements": {
-  "grid": [
-   {
-    "rate": 96000,
-    "quantum": 256,
-    "outcome": "probe.crashed",
-    "latency": {
-     "unmeasuredReason": "probe-crashed",
-     "code": "hosting.latency.unmeasured"
-    }
-   }
-  ]
- },
- "notMeasured": [
-  {
-   "dimension": "stability",
-   "code": "hosting.stability.unsoaked"
-  }
- ],
- "tool": {
-  "runner": "plugin-hostd-probe 0.19.1",
-  "child": "clap-qualify"
- },
- "measuredAt": "2026-11-08T17:57:55+00:00",
- "probe": {
-  "file": "com.unplugred.SunBurnt@unversioned-86a6d44854f4.default.probe.json",
-  "sha256": "a6ac641e06c23d5f96c79a680569cc5bca602d5c204c6846c61425dca4512b0b",
-  "bytes": 13700,
-  "protocol": {
-   "name": "plugin-hostd.probe-protocol",
-   "version": 1
-  },
-  "reason": "on-request",
-  "outcome": "probe.crashed",
-  "complete": false,
-  "machineClass": {
-   "arch": "x86_64",
-   "family": "amd",
-   "coreBand": "9-16",
-   "clockBand": "4.5GHz+",
-   "preemptRt": false,
-   "cstatesLimited": false
-  },
-  "meetsProtocol": false,
-  "ends": [
-   {
-    "step": "lifecycle",
-    "outcome": "probe.crashed",
-    "signal": "SIGABRT"
-   }
   ],
-  "load": {
-   "loadavg1": 51.03,
-   "cores": 3
+  "tiers": {
+    "inProcess": {
+      "host": "openmixer-console",
+      "measured": true,
+      "qualified": false,
+      "rating": "unsuitable",
+      "deciding": "probe.crashed"
+    },
+    "offeredOn": [],
+    "dimmed": "openmixer-console: probe.crashed"
+  },
+  "cost": [
+    {
+      "host": "openmixer-console",
+      "rate": 96000,
+      "quantum": 256,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unknown",
+          "code": "probe.crashed",
+          "params": {
+            "rate": 96000,
+            "quantum": 256
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 96000,
+        "quantum": 256,
+        "outcome": "probe.crashed",
+        "latency": {
+          "unmeasuredReason": "probe-crashed",
+          "code": "hosting.latency.unmeasured"
+        }
+      }
+    ]
+  },
+  "notMeasured": [
+    {
+      "dimension": "stability",
+      "code": "hosting.stability.unsoaked"
+    }
+  ],
+  "tool": {
+    "runner": "plugin-hostd-probe 0.19.1",
+    "child": "clap-qualify"
+  },
+  "measuredAt": "2026-11-08T17:57:55+00:00",
+  "probe": {
+    "file": "com.unplugred.SunBurnt@unversioned-86a6d44854f4.default.probe.json",
+    "sha256": "a6ac641e06c23d5f96c79a680569cc5bca602d5c204c6846c61425dca4512b0b",
+    "bytes": 13700,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.crashed",
+    "complete": false,
+    "machineClass": {
+      "arch": "x86_64",
+      "family": "amd",
+      "coreBand": "9-16",
+      "clockBand": "4.5GHz+",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "ends": [
+      {
+        "step": "lifecycle",
+        "outcome": "probe.crashed",
+        "signal": "SIGABRT"
+      }
+    ],
+    "load": {
+      "loadavg1": 51.03,
+      "cores": 3
+    }
+  },
+  "run": {
+    "id": "20261108T175755Z-10525-b23875c6",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.crashed"
+      },
+      {
+        "step": "isolated",
+        "result": "refused",
+        "code": "isolated.not-added",
+        "detail": "add answered -509"
+      }
+    ]
+  },
+  "crash": {
+    "step": "lifecycle",
+    "signal": "SIGABRT",
+    "reproducer": "plugin-hostd-probe run --rates 96000 --quantum 512 --blocks 512 --wall-s 120 --out repro.probe.json --log repro.stderr.log /usr/lib64/clap/SunBurnt.clap com.unplugred.SunBurnt"
+  },
+  "rejudged": {
+    "at": "2026-12-11T00:00:00.000Z",
+    "by": "plugin-qualify 0.26.0",
+    "figures": {
+      "tool": {
+        "runner": "plugin-hostd-probe 0.19.1",
+        "child": "clap-qualify"
+      },
+      "measuredAt": "2026-11-08T17:57:55+00:00",
+      "runId": "20261108T175755Z-10525-b23875c6"
+    }
   }
- },
- "run": {
-  "id": "20261108T175755Z-10525-b23875c6",
-  "steps": [
-   {
-    "step": "scan",
-    "result": "ok"
-   },
-   {
-    "step": "describe",
-    "result": "ok"
-   },
-   {
-    "step": "probe",
-    "result": "probe.crashed"
-   },
-   {
-    "step": "isolated",
-    "result": "refused",
-    "code": "isolated.not-added",
-    "detail": "add answered -509"
-   }
-  ]
- }
 }

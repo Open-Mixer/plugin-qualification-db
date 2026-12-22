@@ -1,148 +1,168 @@
 {
- "schema": "plugin-qualify.qualification-record/1",
- "plugin": {
-  "format": "clap",
-  "id": "dm-TimeWarp"
- },
- "binary": {
-  "path": "dm_time_warp.clap",
-  "sha256": "a4ee2a58ef60cca2f8513c37ee09b8fac7caa0fcecce26ecda15eca6dd6b9048",
-  "files": [
-   {
+  "schema": "plugin-qualify.qualification-record/1",
+  "plugin": {
+    "format": "clap",
+    "id": "dm-TimeWarp"
+  },
+  "binary": {
     "path": "dm_time_warp.clap",
     "sha256": "a4ee2a58ef60cca2f8513c37ee09b8fac7caa0fcecce26ecda15eca6dd6b9048",
-    "pinDigest": {
-     "scheme": "elf-load/1",
-     "sha256": "d6a3ebf9dcb2e24e2f60e1348150da88063c2f6e69fd2755d46416fe92c24abf"
-    }
-   }
-  ]
- },
- "verdicts": [
-  {
-   "host": "openmixer-console",
-   "measured": false,
-   "rating": "unknown",
-   "qualified": false,
-   "hosting": "isolated",
-   "arm": "declaration",
-   "deciding": "probe.crashed",
-   "reasons": [
+    "files": [
+      {
+        "path": "dm_time_warp.clap",
+        "sha256": "a4ee2a58ef60cca2f8513c37ee09b8fac7caa0fcecce26ecda15eca6dd6b9048",
+        "pinDigest": {
+          "scheme": "elf-load/1",
+          "sha256": "d6a3ebf9dcb2e24e2f60e1348150da88063c2f6e69fd2755d46416fe92c24abf"
+        }
+      }
+    ]
+  },
+  "verdicts": [
     {
-     "dimension": "rtSafety",
-     "rating": "unknown",
-     "code": "probe.crashed",
-     "params": {}
+      "host": "openmixer-console",
+      "measured": true,
+      "rating": "unsuitable",
+      "qualified": false,
+      "hosting": "isolated",
+      "arm": "declaration",
+      "deciding": "probe.crashed",
+      "reasons": [
+        {
+          "dimension": "stability",
+          "rating": "unsuitable",
+          "code": "probe.crashed",
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
+        }
+      ]
     }
-   ]
-  }
- ],
- "tiers": {
-  "inProcess": {
-   "host": "openmixer-console",
-   "measured": false,
-   "qualified": false,
-   "rating": "unknown",
-   "deciding": "probe.crashed"
-  },
-  "offeredOn": [],
-  "dimmed": "openmixer-console: probe.crashed"
- },
- "cost": [
-  {
-   "host": "openmixer-console",
-   "rate": 96000,
-   "quantum": 1024,
-   "reasons": [
-    {
-     "dimension": "cost",
-     "rating": "unknown",
-     "code": "hosting.cost.unmeasured-at-rate-and-quantum",
-     "params": {
-      "rate": 96000,
-      "quantum": 1024
-     }
-    }
-   ]
-  }
- ],
- "measurements": {
-  "grid": [
-   {
-    "rate": 192000,
-    "quantum": 512,
-    "outcome": "probe.crashed",
-    "latency": {
-     "unmeasuredReason": "probe-crashed",
-     "code": "hosting.latency.unmeasured"
-    }
-   }
-  ]
- },
- "notMeasured": [
-  {
-   "dimension": "stability",
-   "code": "hosting.stability.unsoaked"
-  }
- ],
- "tool": {
-  "runner": "plugin-hostd-probe 0.20.0",
-  "child": "clap-qualify"
- },
- "measuredAt": "2026-11-09T18:33:28+00:00",
- "probe": {
-  "file": "dm-TimeWarp@unversioned-a4ee2a58ef60.default.probe.json",
-  "sha256": "fa0a1d0721d447ba7659f60e1a0d01da854503c3b0d8d66c2a2af93715df83a9",
-  "bytes": 13750,
-  "protocol": {
-   "name": "plugin-hostd.probe-protocol",
-   "version": 1
-  },
-  "reason": "on-request",
-  "outcome": "probe.crashed",
-  "complete": false,
-  "machineClass": {
-   "arch": "x86_64",
-   "family": "amd",
-   "coreBand": "9-16",
-   "clockBand": "4.5GHz+",
-   "preemptRt": false,
-   "cstatesLimited": false
-  },
-  "meetsProtocol": false,
-  "ends": [
-   {
-    "step": "lifecycle",
-    "outcome": "probe.crashed",
-    "signal": "SIGABRT"
-   }
   ],
-  "load": {
-   "loadavg1": 5.7,
-   "cores": 3
+  "tiers": {
+    "inProcess": {
+      "host": "openmixer-console",
+      "measured": true,
+      "qualified": false,
+      "rating": "unsuitable",
+      "deciding": "probe.crashed"
+    },
+    "offeredOn": [],
+    "dimmed": "openmixer-console: probe.crashed"
+  },
+  "cost": [
+    {
+      "host": "openmixer-console",
+      "rate": 96000,
+      "quantum": 256,
+      "reasons": [
+        {
+          "dimension": "cost",
+          "rating": "unknown",
+          "code": "hosting.cost.unmeasured-at-rate-and-quantum",
+          "params": {
+            "rate": 96000,
+            "quantum": 256
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": {
+    "grid": [
+      {
+        "rate": 192000,
+        "quantum": 512,
+        "outcome": "probe.crashed",
+        "latency": {
+          "unmeasuredReason": "probe-crashed",
+          "code": "hosting.latency.unmeasured"
+        }
+      }
+    ]
+  },
+  "notMeasured": [
+    {
+      "dimension": "stability",
+      "code": "hosting.stability.unsoaked"
+    }
+  ],
+  "tool": {
+    "runner": "plugin-hostd-probe 0.20.0",
+    "child": "clap-qualify"
+  },
+  "measuredAt": "2026-11-09T18:33:28+00:00",
+  "probe": {
+    "file": "dm-TimeWarp@unversioned-a4ee2a58ef60.default.probe.json",
+    "sha256": "fa0a1d0721d447ba7659f60e1a0d01da854503c3b0d8d66c2a2af93715df83a9",
+    "bytes": 13750,
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "reason": "on-request",
+    "outcome": "probe.crashed",
+    "complete": false,
+    "machineClass": {
+      "arch": "x86_64",
+      "family": "amd",
+      "coreBand": "9-16",
+      "clockBand": "4.5GHz+",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "meetsProtocol": false,
+    "ends": [
+      {
+        "step": "lifecycle",
+        "outcome": "probe.crashed",
+        "signal": "SIGABRT"
+      }
+    ],
+    "load": {
+      "loadavg1": 5.7,
+      "cores": 3
+    }
+  },
+  "run": {
+    "id": "20261109T183328Z-3373-eb1e7e97",
+    "steps": [
+      {
+        "step": "scan",
+        "result": "ok"
+      },
+      {
+        "step": "describe",
+        "result": "ok"
+      },
+      {
+        "step": "probe",
+        "result": "probe.crashed"
+      },
+      {
+        "step": "isolated",
+        "result": "refused",
+        "code": "isolated.not-added",
+        "detail": "add answered -509"
+      }
+    ]
+  },
+  "crash": {
+    "step": "lifecycle",
+    "signal": "SIGABRT",
+    "reproducer": "plugin-hostd-probe run --rates 192000 --quantum 512 --blocks 512 --wall-s 120 --out repro.probe.json --log repro.stderr.log /usr/lib64/clap/dm_time_warp.clap dm-TimeWarp"
+  },
+  "rejudged": {
+    "at": "2026-12-11T00:00:00.000Z",
+    "by": "plugin-qualify 0.26.0",
+    "figures": {
+      "tool": {
+        "runner": "plugin-hostd-probe 0.20.0",
+        "child": "clap-qualify"
+      },
+      "measuredAt": "2026-11-09T18:33:28+00:00",
+      "runId": "20261109T183328Z-3373-eb1e7e97"
+    }
   }
- },
- "run": {
-  "id": "20261109T183328Z-3373-eb1e7e97",
-  "steps": [
-   {
-    "step": "scan",
-    "result": "ok"
-   },
-   {
-    "step": "describe",
-    "result": "ok"
-   },
-   {
-    "step": "probe",
-    "result": "probe.crashed"
-   },
-   {
-    "step": "isolated",
-    "result": "refused",
-    "code": "isolated.not-added",
-    "detail": "add answered -509"
-   }
-  ]
- }
 }

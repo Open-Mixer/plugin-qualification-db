@@ -1,0 +1,10 @@
+{
+  "package": {
+    "format": "deb",
+    "name": "plugin-qualification-records",
+    "version": "0.1.11",
+    "release": null,
+    "distro": "trixie",
+    "arch": "arm64"
+  }
+}

@@ -13,12 +13,13 @@ import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HEADER = "include/plugin-qualification-db/pqdb.h"
+# the header is plugin-hostd's (<plugin-hostd/pqdb.h>, plugin-hostd#26): the Makefile exports PQDB_H, the installed one otherwise
+HEADER = os.environ.get("PQDB_H", "/usr/include/plugin-hostd/pqdb.h")
 SYMBOLS = "debian/libplugin-qualification-db0.symbols"
 
 
 def read(path):
-    with open(os.path.join(ROOT, path), encoding="utf-8") as f:
+    with open(path if os.path.isabs(path) else os.path.join(ROOT, path), encoding="utf-8") as f:
         return f.read()
 
 

@@ -1,6 +1,6 @@
 .\" SPDX-License-Identifier: GPL-3.0-or-later
 .\" Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-.TH PLUGIN-QUALIFICATION-DB 1 2026-11-19 plugin-db-qualification "User Commands"
+.TH PLUGIN-QUALIFICATION-DB 1 2026-11-19 plugin-qualification-db "User Commands"
 .SH NAME
 plugin-qualification-db \- query and write the OpenMixer qualification store
 .SH SYNOPSIS
@@ -54,12 +54,20 @@ plugin-qualification-db \- query and write the OpenMixer qualification store
 .I word
 .B \-\-host\-class
 .I word
+.B \-\-depth
+.I word
+.B \-\-under\-load
+.IR 0 | 1
 .RI [ writer\ options ]
 .br
 .B plugin-qualification-db put \-\-base
 .I file
 .B \-\-set
 .IR class / set
+.B \-\-depth
+.I word
+.B \-\-under\-load
+.IR 0 | 1
 .RB [ \-\-contract\-dir
 .IR dir ]
 .IR file-name ...
@@ -111,7 +119,7 @@ or
 .BR \-\-scope " " user | system
 .SH DESCRIPTION
 Reads the qualification store with libplugin-qualification-db: the base database installed by
-plugin-qualification-records and the user layer, merged by whole record (a user record shadows every base
+plugin-qualification-db-base and the user layer, merged by whole record (a user record shadows every base
 record of its plugin, offer and host class). The command is the reader for programs that cannot link the library.
 .PP
 .BR put ,
@@ -147,6 +155,10 @@ Prints one JSON object per line for every result the filters match, user layer f
 (strings, null when the record holds none),
 .B unpinnable
 (0 or 1),
+.B depth
+(how deep the record's run went, a word of QUALIFICATION_DEPTHS),
+.B under_load
+(1 when the run was measured under load, else 0),
 .B files
 (the record's per-file list in its order: an array of objects with
 .BR path ,
@@ -201,15 +213,23 @@ and exits 0, or prints the refusal code and its message and exits 1; a record th
 .BR qualification-db.key-mismatch ,
 naming the key and the path.
 .TP
-.B put \-\-scope user|system \-\-offer \fIword\fP \-\-host\-class \fIword\fP
+.B put \-\-scope user|system \-\-offer \fIword\fP \-\-host\-class \fIword\fP \-\-depth \fIword\fP \-\-under\-load 0|1
 Reads one qualification record, the JSON document of plugin-qualify.qualification-record/1, on standard input and
 replaces, whole, the layer's record of the same key (sha256, format, uri, offer, host class), and the plugin's records
 with no figures. The record's name is its probe file's name without
 .IR .<offer>.probe.json .
+.B \-\-depth
+and
+.B \-\-under\-load
+are the marks of the run that measured it: how deep it went, a word of QUALIFICATION_DEPTHS, and 1 when the machine was
+under load, else 0. Both are required; a depth no item holds is refused as
+.BR word-unknown ,
+an under-load that is not 0 or 1 as
+.BR field-type .
 A layer whose file is absent is created from the DDL the library carries; one of an older store version is migrated in
 place first, a backup copy <layer>.user_version-<from> beside it. Prints nothing.
 .TP
-.B put \-\-base \fIfile\fP \-\-set \fIclass\fP/\fIset\fP \fIfile-name\fP...
+.B put \-\-base \fIfile\fP \-\-set \fIclass\fP/\fIset\fP \-\-depth \fIword\fP \-\-under\-load 0|1 \fIfile-name\fP...
 For the build of the base (tools/records-db.py): reads one record per
 .I file-name
 on standard input, in that order, one JSON document after another, and writes them, in one transaction, into the base
@@ -217,7 +237,7 @@ being built, under the set it already holds. Each
 .I file-name
 is the record's file in its set,
 .IR <name>.<offer>.qualification.json ,
-which gives its name and its offer. No record is replaced and no claim is written; a refusal names the record as
+which gives its name and its offer; every record of the call carries the marks given. No record is replaced and no claim is written; a refusal names the record as
 .I class/set/file-name
 and writes nothing of the set.
 .TP

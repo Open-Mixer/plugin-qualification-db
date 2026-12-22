@@ -4,7 +4,7 @@
  * keeps them local. */
 #ifndef PQDB_INTERNAL_H
 #define PQDB_INTERNAL_H
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
 
 /** The DDL of schema/qualification.sql, the one the reader migrates with.
  * PRE: none.

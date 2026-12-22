@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # module of Requires.private -> (deb development package, rpm development package)
 DEV = {
     "sqlite3": ("libsqlite3-dev", "sqlite-devel"),
-    "libomx-domain": ("libomx-domain-dev", "libomx-domain-devel"),
+    "omx-contract-domain": ("libomx-contract-domain-dev", "libomx-contract-domain-devel"),
 }
 # third-party modules: their floor is an API fact of that project and stays (kept: third-party)
 THIRD_PARTY = {"sqlite3"}
@@ -52,12 +52,12 @@ def names(rel):
 
 
 def entry(rel, name):
-    """The entry of <name> in a relation field, as written ("libsqlite3-dev (>= 3.37.0)", "libomx-domain-dev")."""
+    """The entry of <name> in a relation field, as written ("libsqlite3-dev (>= 3.37.0)", "libomx-contract-domain-dev")."""
     return next((x.strip() for x in rel.split(",") if x.strip().split()[0] == name), None)
 
 
 def rpm_dev_requires():
-    spec = read("packaging/plugin-qualification-records.spec")
+    spec = read("packaging/plugin-qualification-db-base.spec")
     i = spec.index("%package -n libplugin-qualification-db-devel")
     j = spec.index("%description -n libplugin-qualification-db-devel")
     return [l.strip()[len("Requires:"):].strip() for l in spec[i:j].splitlines()
@@ -87,7 +87,7 @@ class DevRequires(unittest.TestCase):
         """An OpenMixer module is not typed (rpm generates pkgconfig(<module>) from the .pc); a third-party one carries
         the BuildRequires floor."""
         req = rpm_dev_requires()
-        breq = [l.split(":", 1)[1].strip() for l in read("packaging/plugin-qualification-records.spec").splitlines()
+        breq = [l.split(":", 1)[1].strip() for l in read("packaging/plugin-qualification-db-base.spec").splitlines()
                 if l.startswith("BuildRequires:")]
         for mod in pc_modules():
             pkg = DEV[mod][1]

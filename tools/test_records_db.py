@@ -6,11 +6,9 @@ and 8, change 2). The round trip runs over every record of records/; the refusal
 
     python3 -m unittest tools/test_records_db.py
 
-The words come from the owners' contract documents. The test assembles a contract directory from the sibling clones:
-TEST ONLY, the tool reads no environment variable. PDQ_SIBLINGS names the directory that holds the clones
-(plugin-hostd, plugin-hostd-protocol, plugin-db, omx-clap-core); each domain is read from `contract.d/<domain>/` at
-PDQ_REF (default origin/main), the hosting domain from omx-clap-core's; tools/sibling_contract.py assembles it. Without
-PDQ_SIBLINGS the tests that need the words are skipped, saying so. The tool writes the records through the command
+The words come from the owners' contract documents as their packages install them (TEST ONLY, the tool reads no
+environment variable): tools/installed_contract.py assembles a contract directory from OMX_CONTRACT_PATH, else the
+installed contract directory; a domain not installed skips the tests that need the words, naming its package. The tool writes the records through the command
 PDQ_COMMAND names (make cmd builds build/plugin-qualification-db); without it the tests that build a base are skipped.
 """
 import contextlib
@@ -35,9 +33,9 @@ TSV = os.path.join(HERE, "testdata", "field-columns.tsv")
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SRC_SET = ("x86-64", "fedora44-48000-512")
 sys.path.insert(0, HERE)
-from sibling_contract import DOMAIN_REPO, contract_dir, remove  # noqa: E402
+from installed_contract import DOMAIN_PACKAGE, HOSTING_PACKAGE, contract_dir, remove  # noqa: E402
 
-SENTENCE_PATHS = ("binary.unpinnable", "run.steps[].detail", "measurements.grid[].memory.unmeasuredDetail",
+SENTENCE_PATHS = ("binary.unpinnable", "run.steps[].detail", "crash.detail", "measurements.grid[].memory.unmeasuredDetail",
                   "measurements.unmeasured[].detail", "tiers.dimmed")
 PROVENANCE_SENTENCES = ("image", "board", "kernel", "realtime", "jack", "grid", "tierNote", "sources", "repositories")
 # checked against the set's name, not stored (section 3.5)
@@ -882,9 +880,9 @@ class MinDomain(Base):
 class Packaging(unittest.TestCase):
     """The package builds the base database beside today's files (spec sections 5 and 7); no dependency carries a
     hand-written version (devel wave 2026-11-24)."""
-    # the contract packages the build reads its words from: each domain's owner (the repositories the fixture reads them
-    # from, each shipping <repo>-contract) and omx-clap-contract for the hosting words
-    CONTRACTS = tuple(sorted({repo + "-contract" for repo in DOMAIN_REPO.values()} | {"omx-clap-contract"}))
+    # the contract packages the build reads its words from, the ones the fixture reads installed: each domain's
+    # package and omx-clap-contract for the hosting words
+    CONTRACTS = tuple(sorted(set(DOMAIN_PACKAGE.values()) | {HOSTING_PACKAGE}))
 
     def read(self, *path):
         with open(os.path.join(REPO, *path), encoding="utf-8") as f:
@@ -907,7 +905,7 @@ class Packaging(unittest.TestCase):
         """omx-clap-core installs the hosting words as its domain hosting (<contractdir>/hosting/), shipped as
         omx-clap-contract; the package's name before it is named nowhere."""
         control = self.read("debian", "control").split("\n\n")[0].replace("\n ", " ")
-        spec = self.read("packaging", "plugin-qualification-records.spec")
+        spec = self.read("packaging", "plugin-qualification-db-base.spec")
         self.assertRegex(control, r"(?m)omx-clap-contract(,|$)")
         self.assertRegex(spec, r"(?m)^BuildRequires: omx-clap-contract$")
         self.assertNotIn("omx-clap-core-contract", control)
@@ -919,18 +917,18 @@ class Packaging(unittest.TestCase):
         control = self.read("debian", "control").split("\n\n")[0].replace("\n ", " ")
         deps = re.search(r"^Build-Depends: (.*)$", control, re.M).group(1)
         self.assertEqual(sorted(set(re.findall(r"(?m)([a-z0-9-]+-contract)(?:,|$)", deps))), list(self.CONTRACTS))
-        spec = self.read("packaging", "plugin-qualification-records.spec")
+        spec = self.read("packaging", "plugin-qualification-db-base.spec")
         self.assertEqual(sorted(set(re.findall(r"(?m)^BuildRequires: ([a-z0-9-]+-contract)$", spec))), list(self.CONTRACTS))
 
     def test_rpm_build_requires_name_the_contract_packages_with_no_version(self):
-        spec = self.read("packaging", "plugin-qualification-records.spec")
+        spec = self.read("packaging", "plugin-qualification-db-base.spec")
         self.assertIn("BuildRequires: python3-jsonschema", spec)
         for pkg in self.CONTRACTS:
             self.assertRegex(spec, rf"(?m)^BuildRequires: {pkg}$", pkg)
         self.assertNotRegex(spec, r"(?m)^BuildRequires: (?!sqlite-devel >= 3\.37\.0$).*[<>=]")
 
     def test_both_builds_generate_the_database_into_the_package(self):
-        rules, spec = self.read("debian", "rules"), self.read("packaging", "plugin-qualification-records.spec")
+        rules, spec = self.read("debian", "rules"), self.read("packaging", "plugin-qualification-db-base.spec")
         for text in (rules, spec):
             self.assertIn("tools/records-db.py", text)
             self.assertIn("--built-from-file BUILT_FROM", text)
@@ -972,7 +970,7 @@ class SmallStore(Base):
         self.assertEqual(self.rows("PRAGMA page_size"), [(4096,)])
         self.assertEqual(self.rows("PRAGMA journal_mode"), [("delete",)])
         domains = dict(self.rows("SELECT domain, version FROM store_domain"))
-        self.assertEqual(sorted(domains), sorted(list(DOMAIN_REPO) + ["hosting"]))
+        self.assertEqual(sorted(domains), sorted(list(DOMAIN_PACKAGE) + ["hosting"]))
         for dom, version in domains.items():
             self.assertEqual(version, load(os.path.join(contract_dir(), dom, dom + ".json"))["info"]["version"])
         checked = {(t, c) for t, c in self.rows("SELECT DISTINCT tbl, col FROM word_check")}
@@ -1072,6 +1070,9 @@ class RoundTrip(unittest.TestCase):
                 want.pop(k, None)
             if "settings" in want:
                 want["settings"].pop("note", None)
+                # a set whose settings are its note alone has no set_setting row: nothing of settings comes back
+                if not want["settings"]:
+                    del want["settings"]
             got = self.rdb.export_set(ex, r["set_id"])
             self.assertIsNone(self.first_difference(want, got), f"{r['host_class']}/{r['name']}")
 
@@ -1114,7 +1115,12 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(count(table), arrays.get(path, 0), f"{path} -> {table}")
         self.assertEqual(count("reason"), arrays["verdicts[].reasons[]"] + arrays["cost[].reasons[]"])
         self.assertEqual(count("reason_param"), arrays["verdicts[].reasons[].params.*"] + arrays["cost[].reasons[].params.*"])
-        self.assertEqual(count("adapter_param"), arrays["adapter.params.*"])
+        # the adapter's named params (content, loaded, refused, problem) are columns of the record or a sentence, never
+        # adapter_param rows (section 9, ruling 12)
+        named = self.q.RECORD.fields["adapter"].fields["params"].named
+        named_n = sum(len(set((rec.get("adapter") or {}).get("params") or {}) & set(named))
+                      for rec in (load(os.path.join(RECORDS, c, s, f)) for c, s, f in self.files))
+        self.assertEqual(count("adapter_param"), arrays["adapter.params.*"] - named_n)
         self.assertEqual(count("adapter_cell_param"), arrays["adapter.cells[].params.*"])
         self.assertEqual(count("record_version"), arrays["adapter.versions.*"] + arrays["rejudged.figures.adapter.versions.*"])
         self.assertEqual(count("tier"), sum(tier_objects.values()))

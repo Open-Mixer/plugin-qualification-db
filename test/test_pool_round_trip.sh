@@ -16,7 +16,7 @@ r=json.load(open(sys.argv[1]))
 for s in r["run"]["steps"]:
     if s["step"] == "pool": s["result"] = "cores"
 json.dump(r, open(sys.argv[2], "w"))' "$rec" "$work/cores.json"
-put() { python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --root "$1" \
+put() { python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --depth full --under-load 0 --root "$1" \
           --schema "$here/schema/qualification.sql" --contract-dir "$2" < "$work/cores.json"; }
 mkdir -p "$work/a"
 if put "$work/a" "$cdir" 2> "$work/err"; then

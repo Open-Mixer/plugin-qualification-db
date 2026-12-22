@@ -513,6 +513,24 @@
             "x-code": 0
           }
         ]
+      },
+      "QUALIFICATION_DEPTHS": {
+        "description": "The words of QUALIFICATION_DEPTHS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "quick",
+            "title": "quick",
+            "description": "The word quick.",
+            "x-code": 0
+          },
+          {
+            "const": "full",
+            "title": "full",
+            "description": "The word full.",
+            "x-code": 1
+          }
+        ]
       }
     }
   }

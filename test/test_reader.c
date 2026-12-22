@@ -6,7 +6,7 @@
  *   test_reader <fixture dir> <contract fixtures dir>           every test but the scopes
  *   test_reader <fixture dir> <contract fixtures dir> scopes    11 (no environment) and 15, under test/shim.so */
 #define _GNU_SOURCE
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -16,7 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -56,6 +58,9 @@ static const char *sha_of(char c)
 }
 #define SHA(c) sha_of(c)
 
+/* Pre: path names a regular file or nothing. Post: the file's bytes and *len their count, NUL-terminated (trace_hit
+ * runs strstr over them: an unterminated buffer read past its end and crashed the scopes arm); NULL and *len 0 when
+ * the file cannot be opened. */
 static char *slurp(const char *path, size_t *len)
 {
     FILE *f = fopen(path, "rb");
@@ -64,7 +69,9 @@ static char *slurp(const char *path, size_t *len)
     if (!f) { *len = 0; return NULL; }
     fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
     b = malloc((size_t)n + 1);
+    if (!b) { fclose(f); *len = 0; return NULL; }
     *len = fread(b, 1, (size_t)n, f);
+    b[*len] = '\0';
     fclose(f);
     return b;
 }
@@ -122,8 +129,8 @@ static void mkdirs(const char *path)
 typedef struct {
     char layer[8], sha[65], format[8], uri[64], offer[16], cls[16], set[64], outcome[32];
     char pkg[6][32];
-    char bpath[64], layout_scheme[32], layout_sha[65], tested[32];
-    int unpinnable;
+    char bpath[64], layout_scheme[32], layout_sha[65], tested[32], depth[16];
+    int unpinnable, under_load;
     int rate, quantum, cost_p, has_cost, has_latency, has_memory;
     double median, p_ns;
     long latency, mem_first, mem_per;
@@ -144,6 +151,8 @@ static int collect(const pqdb_result *x, void *ctx)
     if (x->layout_sha256) cp(r->layout_sha, 65, x->layout_sha256); else strcpy(r->layout_sha, "(null)");
     if (x->tested_version) cp(r->tested, 32, x->tested_version); else strcpy(r->tested, "(null)");
     r->unpinnable = x->unpinnable;
+    if (x->depth) cp(r->depth, 16, x->depth); else strcpy(r->depth, "(null)");
+    r->under_load = x->under_load;
     r->rate = x->rate; r->quantum = x->quantum; r->cost_p = x->cost_p; r->has_cost = x->has_cost;
     r->has_latency = x->has_latency; r->has_memory = x->has_memory; r->median = x->cost_median_ns; r->p_ns = x->cost_p_ns;
     r->latency = x->latency_frames; r->mem_first = x->mem_first_kb; r->mem_per = x->mem_per_instance_kb;
@@ -336,8 +345,18 @@ static void t04_word_unknown(void)
 static void t05_domain_too_old(void)
 {
     pqdb_error e;
+    sqlite3 *h = NULL;
+    sqlite3_stmt *st = NULL;
+    char named[128] = "";
+    if (sqlite3_open_v2(fx("base.sqlite"), &h, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK &&
+        sqlite3_prepare_v2(h, "SELECT version FROM store_domain WHERE domain = 'qualification'", -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW)
+        snprintf(named, sizeof named, "the domain qualification at %s:", (const char *)sqlite3_column_text(st, 0));
+    sqlite3_finalize(st);
+    sqlite3_close(h);
+    CHECK(named[0] != '\0', "base.sqlite records no qualification version");
     expect_refusal(fx("base.sqlite"), NULL, contract("contract-old"), "qualification-db.domain-too-old", &e);
-    CHECK(strstr(e.message, "qualification") != NULL, "%s", e.message);
+    CHECK(strstr(e.message, named) != NULL, "%s (wanted: %s)", e.message, named);
     expect_refusal(fx("base.sqlite"), NULL, contract("no-such-contract-dir"), "contract.dir.absent", &e);
 }
 static void t06_whole_record_merge(void)
@@ -608,7 +627,7 @@ static void spec17_identity(void)
     rows o;
     pqdb_query q = any();
     sqlite3 *h[2] = { raw(fx("user.sqlite")), raw(fx("base.sqlite")) };
-    int seen_layout = 0, seen_unpinnable = 0, seen_tested = 0;
+    int seen_layout = 0, seen_unpinnable = 0, seen_tested = 0, seen_quick = 0, seen_under_load = 0;
     if (open_ok(fx("base.sqlite"), fx("user.sqlite"), GOOD, &db)) { CHECK(0, "open"); return; }
     for (int pass = 0; pass < 2; pass++) {     /* the merged answer, then the base whole: the user layer shadows the one with a layout */
     q.layer = pass ? "base" : NULL;
@@ -618,7 +637,7 @@ static void spec17_identity(void)
         sqlite3_stmt *st;
         sqlite3 *l = strcmp(r->layer, "user") == 0 ? h[0] : h[1];
         CHECK(sqlite3_prepare_v2(l, "SELECT r.binary_path, r.layout_scheme, r.layout_sha256, r.tested_version, "
-              "COALESCE(r.unpinnable, 0) FROM record r JOIN plugin p ON p.plugin_id = r.plugin_id WHERE p.sha256 = ?1 AND "
+              "COALESCE(r.unpinnable, 0), r.depth, r.under_load FROM record r JOIN plugin p ON p.plugin_id = r.plugin_id WHERE p.sha256 = ?1 AND "
               "p.format = ?2 AND p.uri = ?3 AND r.offer = ?4 AND r.host_class = ?5", -1, &st, NULL) == SQLITE_OK, "prepare");
         sqlite3_bind_text(st, 1, r->sha, -1, SQLITE_STATIC); sqlite3_bind_text(st, 2, r->format, -1, SQLITE_STATIC);
         sqlite3_bind_text(st, 3, r->uri, -1, SQLITE_STATIC); sqlite3_bind_text(st, 4, r->offer, -1, SQLITE_STATIC);
@@ -629,12 +648,16 @@ static void spec17_identity(void)
         CHECK(strcmp(r->layout_sha, txt(st, 2)) == 0, "layout_sha256 %s, the record's %s", r->layout_sha, txt(st, 2));
         CHECK(strcmp(r->tested, txt(st, 3)) == 0, "tested_version %s, the record's %s", r->tested, txt(st, 3));
         CHECK(r->unpinnable == sqlite3_column_int(st, 4), "unpinnable %d, the record's %d", r->unpinnable, sqlite3_column_int(st, 4));
+        CHECK(strcmp(r->depth, txt(st, 5)) == 0, "depth %s, the record's %s", r->depth, txt(st, 5));
+        CHECK(r->under_load == sqlite3_column_int(st, 6), "under_load %d, the record's %d", r->under_load, sqlite3_column_int(st, 6));
+        seen_quick += strcmp(r->depth, "quick") == 0; seen_under_load += r->under_load;
         seen_layout += strcmp(r->layout_scheme, "(null)") != 0; seen_unpinnable += r->unpinnable; seen_tested += strcmp(r->tested, "(null)") != 0;
         if (strcmp(r->layout_scheme, "(null)") == 0) CHECK(strcmp(r->layout_sha, "(null)") == 0, "a record with no layout gives NULL for both");
         sqlite3_finalize(st);
     }
     }
     CHECK(seen_layout > 0 && seen_unpinnable > 0 && seen_tested > 0, "the fixtures hold no layout, no unpinnable record or no tested version to read");
+    CHECK(seen_quick > 0 && seen_under_load > 0, "the fixtures hold no quick record or none measured under load to read");
     pqdb_close(db);
     sqlite3_close(h[0]); sqlite3_close(h[1]);
 }
@@ -1148,6 +1171,33 @@ static void non_finite(void)
 
 /* ---- pqdb_each refuses a non-finite figure, and pqdb_number writes one as JSON.stringify does ---- */
 static int ignore_row(const pqdb_result *x, void *ctx) { (void)x; (void)ctx; return 0; }
+/* pqdb_each on no handle is the caller's fault, refused by its precondition (pqdb.h): the walk aborts with the
+ * contract's line on stderr, never reads through the NULL (Open-Mixer/plugin-qualification-db#8) */
+static int count_one(const pqdb_result *x, void *ctx) { (void)x; (*(int *)ctx)++; return 0; }
+static void each_null_handle(void)
+{
+    int fd[2], status = 0, n = 0;
+    char said[512] = "";
+    ssize_t got;
+    pid_t pid;
+    pqdb_query q = any();
+    if (pipe(fd) != 0) { CHECK(0, "pipe"); return; }
+    fflush(NULL);
+    pid = fork();
+    if (pid == 0) {
+        dup2(fd[1], 2);
+        close(fd[0]);
+        pqdb_each(NULL, &q, count_one, &n);
+        _exit(0);
+    }
+    close(fd[1]);
+    got = read(fd[0], said, sizeof said - 1);
+    said[got > 0 ? got : 0] = '\0';
+    close(fd[0]);
+    waitpid(pid, &status, 0);
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT, "pqdb_each(NULL) ended with status %d, not the contract's abort", status);
+    CHECK(strstr(said, "contract: PRE failed") && strstr(said, "pqdb_each"), "stderr: %s", said);
+}
 static void each_non_finite(void)
 {
     pqdb *db;
@@ -1258,7 +1308,7 @@ static void t15_scopes(void)
     setup_root(root, compiled);
     snprintf(trace, sizeof trace, "%s/trace.txt", root);
     setenv("PQDB_SHIM_TRACE", trace, 1);
-    CHECK(pqdb_open(PQDB_SCOPE_USER, &db, &e) == 0, "%s: %s", e.code, e.message);
+    if (pqdb_open(PQDB_SCOPE_USER, &db, &e) != 0) { CHECK(0, "%s: %s", e.code, e.message); return; }
     CHECK(walk(db, &q, &o) == 0, "walk");
     CHECK(has_sha(&o, "2"), "the home's layer is not read");
     CHECK(!has_sha(&o, "3"), "XDG_DATA_HOME's layer was read");
@@ -1268,7 +1318,7 @@ static void t15_scopes(void)
     CHECK(!trace_has(trace, "/var/lib/omx/qualification"), "the user scope touched the system layer: %s", trace_hit(trace, "/var/lib/omx/qualification"));
     CHECK(trace_has(trace, "/.local/share/omx/qualification/qualification.sqlite"), "the home layer was not opened");
     unlink(trace);
-    CHECK(pqdb_open(PQDB_SCOPE_SYSTEM, &db, &e) == 0, "%s: %s", e.code, e.message);
+    if (pqdb_open(PQDB_SCOPE_SYSTEM, &db, &e) != 0) { CHECK(0, "%s: %s", e.code, e.message); return; }
     CHECK(walk(db, &q, &o) == 0, "walk");
     CHECK(has_sha(&o, "1") && !has_sha(&o, "2") && !has_sha(&o, "3") && has_sha(&o, "a"), "system scope results");
     pqdb_close(db);
@@ -1294,6 +1344,7 @@ static int int_of(const char *path, const char *sql)
 }
 #define version_of(path) int_of(path, "PRAGMA user_version")
 #define ROWS "SELECT (SELECT count(*) FROM record) * 1000 + (SELECT count(*) FROM cell)"
+static int backfilled(const char *path);
 static void t25_migrate_user_layer(void)
 {
     pqdb *db;
@@ -1311,6 +1362,7 @@ static void t25_migrate_user_layer(void)
     CHECK(pqdb_counts(db, "user", collect_count, &b) == 0, "counts of the migrated layer");
     pqdb_close(db);
     CHECK(version_of(user) == PQDB_SCHEMA_VERSION, "the migrated layer is at %d", version_of(user));
+    CHECK(backfilled(user), "the layer from 1 holds records that are not full and not under load, or no depth word_check");
     snprintf(bak, sizeof bak, "%s.user_version-1", user);
     CHECK(version_of(bak) == 1 && int_of(bak, ROWS) == int_of(fx("user-v1.sqlite"), ROWS), "no backup of the layer at 1 beside it");
     CHECK(int_of(user, ROWS) == int_of(fx("user-v1.sqlite"), ROWS) && int_of(user, ROWS) > 0, "records and cells %d, at 1 %d",
@@ -1340,6 +1392,52 @@ static void t25_migrate_user_layer(void)
     CHECK(version_of(user) == 1 && same_file(user, first), "a refused migration changed the layer");
 }
 
+/* the marks of 6 (section 3.11) as the step of 5 to 6 fills them in a layer that held none: every record full, not under
+ * load, and the word_check row of record.depth */
+static int backfilled(const char *path)
+{
+    int n = int_of(path, "SELECT count(*) FROM record");
+    return n > 0 && int_of(path, "SELECT count(*) FROM record WHERE depth = 'full' AND under_load = 0") == n &&
+           int_of(path, "SELECT count(*) FROM word_check WHERE tbl = 'record' AND col = 'depth' AND domain = 'qualification' "
+                        "AND item = 'QUALIFICATION_DEPTHS'") == 1;
+}
+
+/* a user layer at 4 and one at 5 under a reader at 6 (section 3.11): each reaches 6 by the steps in order, 4 through 5
+ * (4-to-5.sql, then 5-to-6.sql); a backup at its own version beside it, every record and cell kept, the marks filled
+ * in, the step of 4 to 5 run (its word_check rows); a second open changes nothing */
+#define MLM "SELECT count(*) FROM word_check WHERE item = 'QUALIFICATION_MEMORY_LIMIT_MECHANISMS'"
+static void chain_4_and_5(void)
+{
+    static const char *const old[] = { "user-v4.sqlite", "user-v5.sqlite" };
+    pqdb *db;
+    char *root = tmpdir(), *user = under(root, "user.sqlite"), *once = under(root, "once.sqlite"), bak[600];
+    for (int k = 0; k < 2; k++) {
+        int v = version_of(fx(old[k]));
+        CHECK(v == 4 + k, "%s is at %d", old[k], v);
+        CHECK(k || int_of(fx(old[k]), MLM) == 0, "%s holds %d word_check rows of the memory limit mechanisms", old[k],
+              int_of(fx(old[k]), MLM));
+        copy(fx(old[k]), user);
+        snprintf(bak, sizeof bak, "%s.user_version-%d", user, v);
+        unlink(bak);
+        if (open_ok(fx("base.sqlite"), user, GOOD, &db)) { CHECK(0, "open of the layer at %d", v); continue; }
+        pqdb_close(db);
+        CHECK(version_of(user) == PQDB_SCHEMA_VERSION, "the layer at %d is now at %d", v, version_of(user));
+        CHECK(version_of(bak) == v && int_of(bak, ROWS) == int_of(fx(old[k]), ROWS), "no backup of the layer at %d beside it", v);
+        CHECK(int_of(user, ROWS) == int_of(fx(old[k]), ROWS) && int_of(user, ROWS) > 0, "records and cells %d, at %d %d",
+              int_of(user, ROWS), v, int_of(fx(old[k]), ROWS));
+        CHECK(backfilled(user), "the layer at %d holds records that are not full and not under load, or no depth word_check", v);
+        if (!k)   /* 4 to 5 adds the four rows of the memory limit mechanisms; 5 to 6 adds none */
+            CHECK(int_of(user, MLM) == 4, "the step of 4 to 5 did not run: %d word_check rows of the memory limit mechanisms",
+                  int_of(user, MLM));
+        else
+            CHECK(int_of(user, MLM) == int_of(fx(old[k]), MLM), "the step of 5 to 6 changed the memory limit rows");
+        copy(user, once);
+        if (open_ok(fx("base.sqlite"), user, GOOD, &db)) { CHECK(0, "second open of the layer from %d", v); continue; }
+        pqdb_close(db);
+        CHECK(same_file(user, once), "a second open changed the layer migrated from %d", v);
+    }
+}
+
 /* a base older than the reader (#122): the records package at 2 under a reader at 4. Opened with a user layer at the
  * reader's version, alone, and at 1 beside a user layer at 1, it answers every row it holds, as the same base at the
  * reader's version does, and its file is left byte for byte as it was, at its own version: migrated in memory, never
@@ -1356,7 +1454,7 @@ static int rows_same(const rows *a, const rows *b)
 }
 static void t26_older_base(void)
 {
-    static const char *const old[] = { "base-v2.sqlite", "base-v1.sqlite" };
+    static const char *const old[] = { "base-v2.sqlite", "base-v1.sqlite", "base-v5.sqlite" };
     pqdb *db;
     rows want, got;
     pqdb_query q = any();
@@ -1364,12 +1462,12 @@ static void t26_older_base(void)
     if (open_ok(fx("base.sqlite"), fx("user.sqlite"), GOOD, &db)) { CHECK(0, "open of the base at %d", PQDB_SCHEMA_VERSION); return; }
     CHECK(walk(db, &q, &want) == 0 && want.n > 0, "the rows of the base at %d and the user layer", PQDB_SCHEMA_VERSION);
     pqdb_close(db);
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < 3; k++) {
         int v = version_of(fx(old[k]));
         CHECK(v > 0 && v < PQDB_SCHEMA_VERSION, "%s is at %d", old[k], v);
         copy(fx(old[k]), base);
         copy(fx(old[k]), was);
-        copy(fx(k ? "user-v1.sqlite" : "user.sqlite"), user);
+        copy(fx(k == 1 ? "user-v1.sqlite" : "user.sqlite"), user);
         if (open_ok(base, user, GOOD, &db)) { CHECK(0, "open of the base at %d, user layer at %d", v, version_of(user)); continue; }
         CHECK(walk(db, &q, &got) == 0, "walk over the base at %d", v);
         CHECK(rows_same(&want, &got), "the base at %d with a user layer: %d rows, at %d %d", v, got.n, PQDB_SCHEMA_VERSION, want.n);
@@ -1527,8 +1625,9 @@ static const test TESTS[] = {
     { "the newer set answers where two sets of one tier hold a cell", newer_pick, 0 },
     { "hosting words checked as any", hosting_columns, 0 }, { "the hosting domain is read", hosting_domain_read, 0 }, { "numbers as JSON.stringify writes them", number_edges, 0 },
     { "the document under a comma locale", comma_locale, 0 }, { "a non-finite number is refused", non_finite, 0 },
-    { "pqdb_each refuses a non-finite figure", each_non_finite, 0 }, { "pqdb_number", number_writer, 0 }, { "19 PQDB_QUERY_ANY", t19_query_any, 0 }, { "20 PQDB_QUERY_ANY fields", t20_query_any_fields, 0 },
+    { "pqdb_each refuses a non-finite figure", each_non_finite, 0 }, { "pqdb_each refuses no handle by contract", each_null_handle, 0 }, { "pqdb_number", number_writer, 0 }, { "19 PQDB_QUERY_ANY", t19_query_any, 0 }, { "20 PQDB_QUERY_ANY fields", t20_query_any_fields, 0 },
     { "25 a user layer at 1 is migrated on open", t25_migrate_user_layer, 0 },
+    { "a layer at 4 and one at 5 reach 6 by the steps in order", chain_4_and_5, 0 },
     { "11 no environment in production", t11_no_environment, 1 }, { "15 scopes", t15_scopes, 1 },
 };
 

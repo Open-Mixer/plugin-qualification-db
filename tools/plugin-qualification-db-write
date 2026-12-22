@@ -4,7 +4,9 @@
 """plugin-qualification-db-write: put and delete records in the user or the system layer of the qualification store (this
 repository's qualification store spec, section 6.1). It is the sync's writer: the module is the one that builds the base.
 
-  put    --scope user|system --offer WORD --host-class WORD    one record, a JSON document, on standard input
+  put    --scope user|system --offer WORD --host-class WORD --depth WORD --under-load 0|1
+         one record, a JSON document, on standard input, with the marks of the run that measured it (how deep it
+         went, a word of QUALIFICATION_DEPTHS, and whether the machine was under load)
   delete --scope user|system --sha256 .. --format .. --uri .. --offer .. --host-class ..
   no-figures --scope user|system --format .. --uri .. --host .. --reason WORD --file <path>=<sha256> ...
          a quick check that ran and ended with no figures, refused for those files; its reason is a word of
@@ -13,7 +15,7 @@ repository's qualification store spec, section 6.1). It is the sync's writer: th
 A refusal prints `plugin-qualification-db-write: refused: <name>: <file>: <path>: <why>` on standard error, writes
 nothing and exits 1; a usage error exits 2; success prints nothing and exits 0. --root, --contract-dir and --schema
 are for tests and for a caller with places of its own: the contract directory otherwise comes from OMX_CONTRACT_PATH,
-then from the contractdir of libomx-domain.pc.
+then from the contractdir of omx-contract-domain.pc.
 """
 import argparse
 import datetime
@@ -37,7 +39,7 @@ def contract_dir(flag):
     if os.environ.get("OMX_CONTRACT_PATH"):
         return os.environ["OMX_CONTRACT_PATH"]
     try:
-        out = subprocess.run(["pkg-config", "--variable=contractdir", "libomx-domain"], capture_output=True, text=True, check=True)
+        out = subprocess.run(["pkg-config", "--variable=contractdir", "omx-contract-domain"], capture_output=True, text=True, check=True)
     except (OSError, subprocess.CalledProcessError):
         return None
     return out.stdout.strip() or None
@@ -54,6 +56,9 @@ def main(argv):
         sp.add_argument("--root", help="TEST ONLY: the directory that holds the layer file, in place of the scope's")
         sp.add_argument("--schema", help="the DDL, in place of the installed one")
         sp.add_argument("--contract-dir", help="the installed contract directory: <domain>/<domain>.json")
+        if verb == "put":
+            sp.add_argument("--depth", required=True, help="how deep the run went: a word of QUALIFICATION_DEPTHS")
+            sp.add_argument("--under-load", required=True, help="1 when the run was measured under load, else 0")
         if verb == "delete":
             sp.add_argument("--sha256", required=True)
             sp.add_argument("--format", required=True)
@@ -86,8 +91,10 @@ def main(argv):
                 rec = json.load(sys.stdin)
             except ValueError as e:
                 raise q.Refusal("file-unreadable", f"standard input: {e}") from e
-            q.put(rec, scope=a.scope, offer=a.offer, host_class=a.host_class, contract_dir=contract_dir(a.contract_dir),
-                  root=a.root, schema=a.schema)
+            # an --under-load that is not 0 or 1 reaches the module as given, which refuses it by name (field-type)
+            load = {"0": 0, "1": 1}.get(a.under_load, a.under_load)
+            q.put(rec, scope=a.scope, offer=a.offer, host_class=a.host_class, depth=a.depth, under_load=load,
+                  contract_dir=contract_dir(a.contract_dir), root=a.root, schema=a.schema)
         else:
             q.delete(scope=a.scope, sha256=a.sha256, format=a.format, uri=a.uri, offer=a.offer, host_class=a.host_class,
                      root=a.root, schema=a.schema, contract_dir=contract_dir(a.contract_dir))

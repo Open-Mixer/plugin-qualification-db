@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 #
-# plugin-qualification-records, per architecture: it carries the record sets of the classes packaging/arch-classes
+# plugin-qualification-db-base, per architecture: it carries the record sets of the classes packaging/arch-classes
 # gives its architecture, at /usr/share/omx/qualification/<class>/<set>/. tools/sets.py reads the file and records/;
 # it refuses an architecture with no class and a class with no set. Beside it, the reader (the Makefile): the
 # library, its development files and the command, installed under debian/tmp and split by the .install files.
@@ -10,7 +10,7 @@
 DEB_HOST_ARCH ?= $(shell dpkg-architecture -qDEB_HOST_ARCH)
 DEB_HOST_MULTIARCH ?= $(shell dpkg-architecture -qDEB_HOST_MULTIARCH)
 READER := PREFIX=/usr LIBDIR=/usr/lib/$(DEB_HOST_MULTIARCH)
-PKG := plugin-qualification-records
+PKG := plugin-qualification-db-base
 
 %:
 	dh $@
@@ -34,7 +34,7 @@ override_dh_auto_install:
 # BUILT_FROM's (a checkout: git's), its records written through the command the build made (put --base, the C writer);
 # then the reader's files by their .install lists
 CLASSES := $(shell python3 tools/sets.py list deb $(DEB_HOST_ARCH) | cut -d' ' -f1 | sort -u)
-CONTRACTDIR := $(shell pkg-config --variable=contractdir libomx-domain)
+CONTRACTDIR := $(shell pkg-config --variable=contractdir omx-contract-domain)
 
 override_dh_install:
 	python3 tools/sets.py install deb $(DEB_HOST_ARCH) debian/$(PKG)/usr/share/omx/qualification

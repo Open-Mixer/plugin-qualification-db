@@ -1,0 +1,290 @@
+{
+  "format": "plugin-hostd.probe-output",
+  "formatVersion": "2.1",
+  "run": {
+    "id": "20261220T115729Z-1a0b9-5c5a90bb",
+    "startedAt": "2026-12-20T11:57:29+00:00",
+    "elapsedMs": 22976,
+    "complete": false,
+    "outcome": "probe.memory-limit",
+    "reason": "on-request",
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "tools": {
+      "runner": "plugin-hostd-probe 0.25.0",
+      "child": "lv2_measure"
+    },
+    "via": "runner",
+    "request": {
+      "rates": [
+        48000
+      ],
+      "quantum": 128
+    },
+    "realtime": {
+      "class": "fifo",
+      "priority": 99,
+      "requested": 99,
+      "grantedBy": "cap",
+      "capabilityBound": true,
+      "observed": {
+        "policy": "fifo",
+        "priority": 99
+      }
+    },
+    "memoryLock": {
+      "locked": false,
+      "limitBytes": 8388608,
+      "reason": "RLIMIT_MEMLOCK is 8388608 bytes, below the memory limit of 2122874880: a lock would fail the plugin's own allocations first"
+    },
+    "parts": [
+      {
+        "id": "20261220T115729Z-1a0b9-5c5a90bb",
+        "outcome": "probe.memory-limit",
+        "rates": [
+          48000
+        ],
+        "quantum": 128,
+        "elapsedMs": 7247
+      },
+      {
+        "id": "20261220T115737Z-1a0ea-fc4fea2e",
+        "outcome": "probe.memory-limit",
+        "rates": [
+          48000
+        ],
+        "quantum": 256,
+        "elapsedMs": 7880
+      },
+      {
+        "id": "20261220T115745Z-1a113-b2114fe8",
+        "outcome": "probe.memory-limit",
+        "rates": [
+          96000
+        ],
+        "quantum": 256,
+        "elapsedMs": 7849
+      }
+    ]
+  },
+  "plugin": {
+    "format": "lv2",
+    "id": "https://surge-synthesizer.github.io/lv2/surge-xt",
+    "version": "3.2"
+  },
+  "binary": {
+    "path": "libSurge%20XT.so",
+    "sha256": "8065792d0d6e011c88f3335bd46f4b5ab058f890b743be741c6454af9bd2910d",
+    "files": [
+      {
+        "path": "dsp.ttl",
+        "sha256": "295f4639c5e35d23af86c0bcb9d84f8c2e8880152f640032d57961ca4068a5a1"
+      },
+      {
+        "path": "factory_presets.ttl",
+        "sha256": "4ded1a42855cd2ab39195cc3ea726d507f84ffaf15338d48b27eec00a2cc8ce3"
+      },
+      {
+        "path": "libSurge%20XT.so",
+        "sha256": "8065792d0d6e011c88f3335bd46f4b5ab058f890b743be741c6454af9bd2910d"
+      },
+      {
+        "path": "manifest.ttl",
+        "sha256": "60c7c8d0a1ad5447bcc95c2d1361c9b908e74df568802129851d19d00ddcf002"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "c14929b1641e2f00fcb5a04bb6b8d3908ab2620c8ee420fbf2e8528901127da2"
+    }
+  },
+  "machine": {
+    "class": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "profile": {
+      "governor": "performance",
+      "turbo": false,
+      "smt": false,
+      "preempt": "PREEMPT",
+      "cpuidle": [],
+      "meetsProtocol": false,
+      "unmet": [
+        "probe.profile.not-pinned"
+      ]
+    },
+    "pinnedCpus": "0-3"
+  },
+  "offer": {
+    "id": "default",
+    "realtime": "fifo"
+  },
+  "limits": {
+    "set": "default",
+    "applied": [
+      {
+        "limit": "wall-clock",
+        "value": 240,
+        "unit": "s",
+        "by": "supervisor"
+      },
+      {
+        "limit": "cpu-time",
+        "value": 540,
+        "unit": "s",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory",
+        "value": 2122874880,
+        "unit": "bytes",
+        "by": "cgroup"
+      },
+      {
+        "limit": "files",
+        "value": 256,
+        "unit": "count",
+        "by": "rlimit"
+      },
+      {
+        "limit": "file-size",
+        "value": 67108864,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "core-dump",
+        "value": 0,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-priority",
+        "value": 0,
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-time",
+        "value": 240000000,
+        "unit": "us",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory-lock",
+        "value": 8388608,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "no-new-privs",
+        "by": "prctl"
+      }
+    ],
+    "unavailable": [
+      {
+        "limit": "tasks",
+        "code": "probe.limit.not-implemented"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 532,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.memory-limit",
+      "elapsedMs": 6714,
+      "signal": "SIGKILL",
+      "detail": "the memory limit of 2122874880 bytes was hit; the kernel killed the process tree; 1 process(es) left behind were killed"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 819,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.memory-limit",
+      "elapsedMs": 7061,
+      "signal": "SIGKILL",
+      "detail": "the memory limit of 2122874880 bytes was hit; the kernel killed the process tree; 1 process(es) left behind were killed"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 674,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.memory-limit",
+      "elapsedMs": 7175,
+      "signal": "SIGKILL",
+      "detail": "the memory limit of 2122874880 bytes was hit; the kernel killed the process tree; 1 process(es) left behind were killed"
+    }
+  ],
+  "crash": {
+    "signal": "SIGKILL"
+  },
+  "logs": [
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-lG0tdi/child.stderr.log",
+      "sha256": "72ee18b3df60001837eed5de993006ad047b4919b8f652b098f8169a1007133f",
+      "bytes": 3795
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-om0fMv/child.stderr.log",
+      "sha256": "4c001361d878a9d047a8051019fa2c9244b64db6283bd84d21198eff0a589d3a",
+      "bytes": 3795
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-8G5wBv/child.stderr.log",
+      "sha256": "032e94c93ccaeeaa76438c52edc59c4cce7a5f8d7854712a999b8eefd362652e",
+      "bytes": 3795
+    }
+  ],
+  "grid": [
+    {
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.memory-limit",
+      "memoryLimit": {
+        "bytes": 2122874880,
+        "mechanism": "cgroup-memory-max"
+      }
+    },
+    {
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.memory-limit",
+      "memoryLimit": {
+        "bytes": 2122874880,
+        "mechanism": "cgroup-memory-max"
+      }
+    },
+    {
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.memory-limit",
+      "memoryLimit": {
+        "bytes": 2122874880,
+        "mechanism": "cgroup-memory-max"
+      }
+    }
+  ]
+}

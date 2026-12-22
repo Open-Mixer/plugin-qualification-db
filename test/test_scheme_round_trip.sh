@@ -13,7 +13,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 rec=$here/records/x86-64/fedora44-192000-128/co.midilab.JC303@unversioned-8e3a7b84c86d.custom.qualification.json
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 fail=0
-put() { python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --root "$1" \
+put() { python3 "$here/tools/plugin-qualification-db-write" put --scope user --offer custom --host-class x86-64 --depth full --under-load 0 --root "$1" \
           --schema "$here/schema/qualification.sql" --contract-dir "$cdir" < "$2"; }
 # the record's binary entry elf-load/1, every other entry as it is
 python3 -I -c 'import json,sys

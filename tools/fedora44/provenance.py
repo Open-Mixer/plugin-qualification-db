@@ -19,6 +19,11 @@ ORDER = ["image", "board", "kernel", "measured", "hostProfile", "realtime", "jac
 
 
 def main(template, meta, dst, run, sha, measured):
+    """Write the provenance of one Fedora 44 cell's set from the template and the Job's metadata.
+    PRE: meta holds installed.txt naming every HOST package, and plugin-packages.tsv; template is a provenance JSON.
+    POST: dst holds the template with the host and plugin packages, the run, its source sha and the measured records;
+    a HOST package missing from installed.txt exits by name with nothing written."""
+    assert os.path.isdir(meta) and os.path.isfile(template), "meta is the Job's metadata directory, template a file"
     d = json.load(open(template, encoding="utf-8"))
     installed = {}
     for line in open(os.path.join(meta, "installed.txt"), encoding="utf-8"):
@@ -40,12 +45,13 @@ def main(template, meta, dst, run, sha, measured):
         "board": f"{cpu} (x86_64, 8 cores, 16 threads), a real machine: cluster node h2, in a Kubernetes pod limited to 3 CPUs",
         "kernel": f"{kernel} (PREEMPT_DYNAMIC)",
         "measured": measured,
-        "sources": {f"plugin-db-qualification tools/fedora44 (Job), records branch records/fedora44/{run}": sha},
+        "sources": {f"plugin-qualification-db tools/fedora44 (Job), records branch records/fedora44/{run}": sha},
         "packages": packages,
     })
     with open(dst, "w", encoding="utf-8") as f:
         json.dump({k: d[k] for k in ORDER}, f, indent=2)
         f.write("\n")
+    assert json.load(open(dst, encoding="utf-8"))["packages"] == packages, "dst holds the packages written"
 
 
 if __name__ == "__main__":

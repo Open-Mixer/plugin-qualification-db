@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
 // The header is C++11: PQDB_QUERY_ANY is a valid initializer there (no designated initializers, which C++ has only
 // from C++20), and it is what it says: every string NULL, rate and quantum -1.
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
 
 #include <cstdio>
 

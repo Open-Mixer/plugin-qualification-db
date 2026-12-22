@@ -85,7 +85,7 @@ class ReferenceSets(unittest.TestCase):
                 rate, quantum = map(int, re.search(r"-([0-9]+)-([0-9]+)$", name).groups())
                 self.assertEqual(p["set"], name)
                 self.assertEqual(p["hostClass"], "x86-64")
-                self.assertEqual(p["package"]["name"], f"plugin-db-qualification-x86-64-{name}")
+                self.assertEqual(p["package"]["name"], f"plugin-qualification-db-x86-64-{name}")
                 self.assertEqual(p["cell"], {"rate": rate, "quantum": quantum})
                 files = os.listdir(os.path.join(X86, name))
                 recs = [f for f in files if f.endswith(".qualification.json")]
@@ -103,7 +103,7 @@ class ReferenceSets(unittest.TestCase):
         self.assertEqual(p.get("tier"), "provisional")
         self.assertTrue(p["realtime"].startswith("none"), p["realtime"])
         self.assertEqual(p["cell"], {"rate": 192000, "quantum": 128})
-        self.assertEqual(p["package"]["name"], f"plugin-db-qualification-x86-64-{name}")
+        self.assertEqual(p["package"]["name"], f"plugin-qualification-db-x86-64-{name}")
         self.assertIn("records/fedora44/20261109-c192000-128", " ".join(p["sources"]))
         files = os.listdir(os.path.join(X86, name))
         self.assertEqual(len([f for f in files if f.endswith(".qualification.json")]), 120)

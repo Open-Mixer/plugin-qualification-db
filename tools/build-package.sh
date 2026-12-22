@@ -5,7 +5,7 @@
 # Build the records of a set with plugin-qualify-records-package (plugin-qualify >= 0.17.0), either over the records
 # this repository holds or from a new device run. A set is per machine class, per sample rate and per quantum: a run
 # that measured several cells gives one set per cell, named <set>-<rate>-<quantum>. Every set goes into the one
-# package plugin-qualification-records of its class's architecture (packaging/arch-classes); nothing here is per set.
+# package plugin-qualification-db-base of its class's architecture (packaging/arch-classes); nothing here is per set.
 #
 #   tools/build-package.sh [--out <dir>]
 #       builds the tool's own .deb of every set under records/<class>/<set>/, for a comparison of its judgement with
@@ -62,7 +62,7 @@ if ! command -v plugin-qualify-records-package >/dev/null; then
     if command -v apt-get >/dev/null && apt-cache policy plugin-qualify 2>/dev/null | grep -q 'Candidate: [0-9]'; then
         apt-get install -y --no-install-recommends plugin-qualify
     else
-        npm install -g @openmixer/plugin-qualify
+        npm install -g @openmixer/plugin-qualification
     fi
 fi
 tool=$(command -v plugin-qualify-records-package)
@@ -79,7 +79,7 @@ fi
 : "${provenance:?--provenance is needed}" "${version:?--version is needed}" "${release:?--release is needed}" "${class:?--host-class is needed}" "${set_:?--set is needed}"
 [[ $version =~ ^0\.[0-9]+\.[0-9]+$ ]] || { echo "--version $version is not 0.MAJOR.MINOR; the date stamp is --release (#81)" >&2; exit 2; }
 [[ $release =~ ^[0-9]{10}$ ]] || { echo "--release $release is not YYYYMMDDXX, the date and the day's serial" >&2; exit 2; }
-spec=$root/packaging/plugin-qualification-records.spec
+spec=$root/packaging/plugin-qualification-db-base.spec
 # a class the package carries: every set goes into the package of its class's architecture
 if ! awk -v c="$class" '$1 !~ /^#/ && $3 == c {found = 1} END {exit !found}' "$root/packaging/arch-classes"; then
     echo "class $class has no architecture in packaging/arch-classes: add its line first" >&2; exit 2

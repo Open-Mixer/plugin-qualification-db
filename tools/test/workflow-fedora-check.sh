@@ -17,7 +17,7 @@ check() {
 		return 2
 	fi
 	local hits
-	# fedora44 names the record sets measured on Fedora 44 (plugin-db-qualification): data, not a build target, so it
+	# fedora44 names the record sets measured on Fedora 44 (plugin-qualification-db): data, not a build target, so it
 	# is taken out of each line before the match; a fedora:44 image or an fc44 cell on the same line is still refused
 	hits=$(find "$wf" -type f -exec awk '{ l = $0; gsub(/fedora44/, "", l) }
 		l ~ /fedora:44|fc44|fedora.*[^0-9]44([^0-9]|$)/ { print FILENAME ":" FNR ":" $0 }' {} + || true)

@@ -7,6 +7,7 @@
  * the way Python's repr writes them. Never called from a real-time path. */
 #define _GNU_SOURCE
 #include "pqdb_record.h"
+#include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
 #include <sqlite3.h>
 
@@ -376,8 +377,14 @@ static void history(buf *b, ctx *c)
     });
 }
 
+/** One record row and its child rows as the record's JSON object (section 3.5), appended to `b`; the crash block
+ * (section 3.12) only when one of its columns holds a value.
+ * PRE: b, c and r given; r a row of the record query, c->rid its record_id.
+ * POST: b grew by the record's object, or b->oom (or b->bad, b->nonfinite) names why it could not. */
 static void record(buf *b, ctx *c, sqlite3_stmt *r)
 {
+    OMXC_PRE(b && c && r);
+    size_t before = b->n;
     long long rid = c->rid;
     bc(b, '{');
     leaf(b, r, "schema", "schema", 'T');
@@ -419,6 +426,12 @@ static void record(buf *b, ctx *c, sqlite3_stmt *r)
         });
     });
     OBJ(b, "tool", 0, LEAVES(b, r, { "runner", "tool_runner", 'T' }, { "child", "tool_child", 'T' }, { "interposer", "tool_interposer", 'T' }));
+    /* section 3.11: the crash block, absent when every column is NULL */
+    OBJ(b, "crash", 0, {
+        LEAVES(b, r, { "step", "crash_step", 'T' }, { "rate", "crash_rate", 'I' }, { "fromRate", "crash_from_rate", 'I' },
+               { "quantum", "crash_quantum", 'I' }, { "signal", "crash_signal", 'T' }, { "reproducer", "crash_reproducer", 'T' });
+        OBJ(b, "log", 0, LEAVES(b, r, { "file", "crash_log_file", 'T' }, { "sha256", "crash_log_sha256", 'T' }));
+    });
     OBJ(b, "probe", 0, {
         LEAVES(b, r, { "file", "probe_file", 'T' }, { "sha256", "probe_sha256", 'T' }, { "bytes", "probe_bytes", 'I' });
         OBJ(b, "protocol", 0, LEAVES(b, r, { "name", "probe_protocol", 'T' }, { "version", "probe_protocol_version", 'I' }));
@@ -564,6 +577,7 @@ static void record(buf *b, ctx *c, sqlite3_stmt *r)
         });
     });
     bc(b, '}');
+    OMXC_POST(b->oom || b->bad || b->nonfinite || b->n > before);
 }
 
 static locale_t c_locale;

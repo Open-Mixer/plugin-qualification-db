@@ -14,6 +14,7 @@ b96000-256/qualification, one record and one unmeasured plugin each.
 import filecmp
 import importlib.util
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -23,14 +24,14 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 # the version and release the spec carries today: a build at them changes nothing the test does not expect
-with open(os.path.join(ROOT, "packaging", "plugin-qualification-records.spec")) as _f:
+with open(os.path.join(ROOT, "packaging", "plugin-qualification-db-base.spec")) as _f:
     _spec = _f.read().splitlines()
 VERSION = next(l.split()[1] for l in _spec if l.startswith("Version:"))
 RELEASE = next(l.split()[1].split("%")[0] for l in _spec if l.startswith("Release:"))
 DATA = os.path.join(HERE, "testdata")
 RUN = os.path.join(DATA, "run")
 CELLS = {"48000-512": "48000/512", "96000-256": "96000/256"}
-SPEC = ("packaging", "plugin-qualification-records.spec")
+SPEC = ("packaging", "plugin-qualification-db-base.spec")
 
 spec = importlib.util.spec_from_file_location("check_records", os.path.join(HERE, "check-records.py"))
 check = importlib.util.module_from_spec(spec)
@@ -109,7 +110,9 @@ class BuildPackage(unittest.TestCase):
         text = self.spec_text()
         for n in names:
             self.assertNotIn(n, text)
-        self.assertNotRegex(text, r"(?m)^(Provides|Obsoletes|Conflicts):")
+        # the one relation is the renamed records package's upgrade path (tools/sets.py upgrade_path)
+        self.assertEqual([l for l in text.split("\n") if re.match(r"(Provides|Obsoletes|Conflicts):", l)
+                          and not sets.upgrade_path(sets.UPGRADE_PATH_RPM, l.split(":", 1)[0], l.split(":", 1)[1])], [])
 
     def read(self, *path):
         with open(os.path.join(self.tree, *path), encoding="utf-8") as f:
@@ -120,7 +123,7 @@ class BuildPackage(unittest.TestCase):
         prov = json.loads(self.read("records", cls, name, "provenance.json"))
         self.assertEqual(prov["set"], name)
         self.assertEqual(prov["hostClass"], cls)
-        self.assertEqual(prov["package"], {"name": f"plugin-db-qualification-{cls}-{name}", "version": VERSION})
+        self.assertEqual(prov["package"], {"name": f"plugin-qualification-db-{cls}-{name}", "version": VERSION})
         self.assertEqual(prov["grid"], cell)
         self.assertEqual(prov["hostProfile"], "omx-clap-host")
         # the records are the device's bytes, the unmeasured plugin stays out
@@ -150,7 +153,7 @@ class BuildPackage(unittest.TestCase):
         if shutil.which("rpmspec"):
             names = subprocess.run(["rpmspec", "-q", "--target", "x86_64", "--qf", "%{name}\n", os.path.join(self.tree, *SPEC)],
                                    capture_output=True, text=True, check=True).stdout.split()
-            self.assertEqual(names, ["plugin-qualification-records", "libplugin-qualification-db",
+            self.assertEqual(names, ["plugin-qualification-db-base", "libplugin-qualification-db",
                                      "libplugin-qualification-db-devel", "plugin-qualification-db",
                                      "plugin-qualification-db-schema", "plugin-qualification-db-write"])
 
@@ -164,17 +167,19 @@ class BuildPackage(unittest.TestCase):
         # no stanza and no install file: the arm64 package carries records/rpi5/ whole, and the spec does not move
         self.assertEqual(self.snapshot("debian"), self.debian)
         spec = self.spec_text()
-        self.assertNotRegex(spec, r"(?m)^(Provides|Obsoletes|Conflicts):")
+        self.assert_folded_by_the_rpm([])
         self.assertEqual(spec, spec_before)
         self.assertEqual(os.listdir(self.other), ["provenance.json"])
         self.assertEqual(sets.problems(self.tree), [])
 
     def test_the_version_goes_where_it_lives(self):
-        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", version="0.2.0",
+        # a version the tree does not hold yet, so that the changelog gets a new top entry (0.2.0 was one until the tree
+        # itself went to 0.2.0)
+        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", version="0.99.0",
                        release="2026120101")
-        self.assertIn("\nVersion: 0.2.0\nRelease: 2026120101%{?dist}\n", self.spec_text())
-        self.assertTrue(self.read("debian", "changelog").startswith("plugin-db-qualification (0.2.0) unstable"))
-        self.assertIn("debian/changelog: the top entry now names 0.2.0", r.stderr)
+        self.assertIn("\nVersion: 0.99.0\nRelease: 2026120101%{?dist}\n", self.spec_text())
+        self.assertTrue(self.read("debian", "changelog").startswith("plugin-qualification-db (0.99.0) unstable"))
+        self.assertIn("debian/changelog: the top entry now names 0.99.0", r.stderr)
         self.assertEqual(sets.problems(self.tree), [])
 
     def test_a_dated_version_or_an_undated_release_is_refused(self):

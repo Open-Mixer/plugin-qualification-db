@@ -1,0 +1,271 @@
+{
+  "format": "plugin-hostd.probe-output",
+  "formatVersion": "2.1",
+  "run": {
+    "id": "20261220T114933Z-181be-d997a880",
+    "startedAt": "2026-12-20T11:49:33+00:00",
+    "elapsedMs": 1966,
+    "complete": false,
+    "outcome": "probe.crashed",
+    "reason": "on-request",
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "tools": {
+      "runner": "plugin-hostd-probe 0.25.0",
+      "child": "lv2_measure"
+    },
+    "via": "runner",
+    "request": {
+      "rates": [
+        48000
+      ],
+      "quantum": 128
+    },
+    "realtime": {
+      "class": "fifo",
+      "priority": 99,
+      "requested": 99,
+      "grantedBy": "cap",
+      "capabilityBound": true,
+      "observed": {
+        "policy": "fifo",
+        "priority": 99
+      }
+    },
+    "memoryLock": {
+      "locked": false,
+      "limitBytes": 8388608,
+      "reason": "RLIMIT_MEMLOCK is 8388608 bytes, below the memory limit of 2122874880: a lock would fail the plugin's own allocations first"
+    },
+    "parts": [
+      {
+        "id": "20261220T114933Z-181be-d997a880",
+        "outcome": "probe.crashed",
+        "rates": [
+          48000
+        ],
+        "quantum": 128,
+        "elapsedMs": 642
+      },
+      {
+        "id": "20261220T114934Z-181c4-a97fa75e",
+        "outcome": "probe.crashed",
+        "rates": [
+          48000
+        ],
+        "quantum": 256,
+        "elapsedMs": 660
+      },
+      {
+        "id": "20261220T114935Z-181ca-d493ef88",
+        "outcome": "probe.crashed",
+        "rates": [
+          96000
+        ],
+        "quantum": 256,
+        "elapsedMs": 664
+      }
+    ]
+  },
+  "plugin": {
+    "format": "lv2",
+    "id": "http://zynaddsubfx.sourceforge.net/fx#Reverb",
+    "version": "8.0"
+  },
+  "binary": {
+    "path": "ZynReverb.so",
+    "sha256": "17bf8567b280c2a47f942715d37f3c4bba7956f0cd62e6a696ab2dcd50a73157",
+    "files": [
+      {
+        "path": "ZynReverb.so",
+        "sha256": "17bf8567b280c2a47f942715d37f3c4bba7956f0cd62e6a696ab2dcd50a73157"
+      },
+      {
+        "path": "ZynReverb.ttl",
+        "sha256": "1788fc122fdd628a54b1737009b9824b88ad003cca6aff48a90b093e8f9419b2"
+      },
+      {
+        "path": "manifest.ttl",
+        "sha256": "c814c7cf062d330fc1c775cedd0ad712492c99450eb2ac1ded801acaf0b057fb"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "4ca89bbd81ef9ff2f95ec7b7a9e5a198ca14f7cf5f28d9382435c7424b3bc768"
+    }
+  },
+  "machine": {
+    "class": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "profile": {
+      "governor": "performance",
+      "turbo": false,
+      "smt": false,
+      "preempt": "PREEMPT",
+      "cpuidle": [],
+      "meetsProtocol": false,
+      "unmet": [
+        "probe.profile.not-pinned"
+      ]
+    },
+    "pinnedCpus": "0-3"
+  },
+  "offer": {
+    "id": "default",
+    "realtime": "fifo"
+  },
+  "limits": {
+    "set": "default",
+    "applied": [
+      {
+        "limit": "wall-clock",
+        "value": 240,
+        "unit": "s",
+        "by": "supervisor"
+      },
+      {
+        "limit": "cpu-time",
+        "value": 540,
+        "unit": "s",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory",
+        "value": 2122874880,
+        "unit": "bytes",
+        "by": "cgroup"
+      },
+      {
+        "limit": "files",
+        "value": 256,
+        "unit": "count",
+        "by": "rlimit"
+      },
+      {
+        "limit": "file-size",
+        "value": 67108864,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "core-dump",
+        "value": 0,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-priority",
+        "value": 0,
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-time",
+        "value": 240000000,
+        "unit": "us",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory-lock",
+        "value": 8388608,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "no-new-privs",
+        "by": "prctl"
+      }
+    ],
+    "unavailable": [
+      {
+        "limit": "tasks",
+        "code": "probe.limit.not-implemented"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 294,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.crashed",
+      "elapsedMs": 347,
+      "signal": "SIGABRT"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 295,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.crashed",
+      "elapsedMs": 365,
+      "signal": "SIGABRT"
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 294,
+      "exitStatus": 0
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.crashed",
+      "elapsedMs": 370,
+      "signal": "SIGABRT"
+    }
+  ],
+  "crash": {
+    "signal": "SIGABRT"
+  },
+  "logs": [
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-WD16Ou/child.stderr.log",
+      "sha256": "462cb69c28e2e39e36da60e7d96ed04ca7dc3bbd6af16c71d66ba6c2f44079fa",
+      "bytes": 90
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-nK074i/child.stderr.log",
+      "sha256": "462cb69c28e2e39e36da60e7d96ed04ca7dc3bbd6af16c71d66ba6c2f44079fa",
+      "bytes": 90
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-tyqgbC/child.stderr.log",
+      "sha256": "462cb69c28e2e39e36da60e7d96ed04ca7dc3bbd6af16c71d66ba6c2f44079fa",
+      "bytes": 90
+    }
+  ],
+  "grid": [
+    {
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.crashed"
+    },
+    {
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.crashed"
+    },
+    {
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.crashed"
+    }
+  ]
+}

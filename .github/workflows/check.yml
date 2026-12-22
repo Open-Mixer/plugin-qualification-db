@@ -3,7 +3,7 @@ name: check
 # Every record set under records/ read as plugin-qualify-sync reads it (tools/check-records.py): its provenance names
 # its set and host class, every record has its probe output beside it with the size and SHA-256 it names, a set named
 # for a cell holds only that cell, and nothing else is shipped. The RPM's %check and the release run the same script.
-# tools/sets.py check holds the one package, plugin-qualification-records, to the sets: every class under records/ has
+# tools/sets.py check holds the one package, plugin-qualification-db-base, to the sets: every class under records/ has
 # an architecture (packaging/arch-classes), debian/control and the spec build it for those architectures, and the
 # architectures a tag releases (packaging/release-arches) carry sets.
 
@@ -46,16 +46,40 @@ jobs:
       - uses: Open-Mixer/.github/.github/actions/fedora-cells@openmixer-v1
 
   records:
+    needs: cells
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
-    # the words of a provenance are the qualification domain's, plugin-hostd's: read from its main (the records job
-    # installs no package), where check-records.py looks first, OMX_CONTRACT_PATH
-    env:
-      OMX_CONTRACT_PATH: ${{ github.workspace }}/siblings/plugin-hostd/contract.d
+    # the words of a provenance are the qualification domain's, read from the installed contract directory
+    # (check-records.py's default) as the domain's package installs it, never a checkout of its owner (owner ruling
+    # 2026-12-17: no release cycle through a source checkout)
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.cells.outputs.rpm) }}
+    container:
+      image: ${{ matrix.cell.image }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install the tools
+        # diffutils and binutils: tools/build-package.sh compares with diff and packs the .deb with ar (test_build_package),
+        # which the release cell lacks and the hosted runner this job ran on before had; python3-pyyaml: test_fedora44_rt
+        # reads fedora44/job.yaml; make: test_sets and test_bench_inventory run the Makefile's targets
+        run: dnf install -y --setopt=install_weak_deps=False git dnf5-plugins python3 python3-jsonschema python3-pyyaml make diffutils binutils
+      - name: Add the OpenMixer repository
+        uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1
+        with:
+          devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
+          devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
+          staging: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+      # <plugin-hostd/pqdb.h>, which tools/test_symbols.py and the writer's tests read (their default path), is
+      # plugin-hostd-devel's (plugin-hostd#26): the installed package, never a clone of plugin-hostd
+      - name: Install the owners' domains and the interface
+        run: dnf install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types=filelists plugin-hostd-devel /usr/share/omx-contract/contract.d/qualification/qualification.json /usr/share/omx-contract/contract.d/machine/machine.json /usr/share/omx-contract/contract.d/probe/probe.json /usr/share/omx-contract/contract.d/plugin-db/plugin-db.json /usr/share/omx-contract/contract.d/hosting/hosting.json
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-hostd, path: siblings/plugin-hostd}
+      - name: The checkout is a git directory this job may read
+        run: git config --global --add safe.directory '*'
       - run: python3 tools/check-records.py
       # owner 2026-11-30, "keep the qualifications until we have new ones": a pull request may move, split or retire a
       # record only where another record holds the same class, plugin, offer and cell (tools/record-coverage.py)
@@ -82,7 +106,7 @@ jobs:
         run: python3 tools/sets.py check
 
   # The reader (libplugin-qualification-db, its command and their tests): built with pkg-config's flags against the
-  # channel's libomx-domain, as a consumer builds it. `make check` builds the fixture stores from schema/qualification.sql.
+  # channel's libomx-contract-domain, as a consumer builds it. `make check` builds the fixture stores from schema/qualification.sql.
   # The Fedora cells the reader builds in: check-matrix's answer, Fedora 45 on x86_64 (rule 11-10, Fedora 45 only).
   cells:
     name: the cells the reader builds in
@@ -122,12 +146,14 @@ jobs:
           # request's head and reads it too (plugin-hostd-contract and its kind are in staging before the real channel)
           staging: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
       # make check puts records through the writer (python3-jsonschema) and reads the owners' domains from the installed
-      # contract directory, as the spec's %check does: qualification and machine are plugin-hostd's, probe
-      # plugin-hostd-protocol's, plugin-db plugin-db's, hosting omx-clap's (the BuildRequires of
-      # packaging/plugin-qualification-records.spec); the reader's rehash of a user layer from 3 to 4 digests files with
+      # contract directory, as the spec's %check does: each domain installed BY THE FILE IT SHIPS
+      # (contract.d/<domain>/<domain>.json, filelists metadata), so dnf takes whichever package ships it today and no job
+      # waits on a domain's move between owners (qualification ships in plugin-hostd-contract until
+      # plugin-qualification-contract is served; QUALIFICATION_DEPTHS since user_version 6); the reader's rehash of a user layer from 3 to 4 digests files with
       # plugin-db's <plugin-db/pin.h> (plugin-db-devel) over libcrypto (openssl-devel), as the spec's BuildRequires say
-      - name: Install the contract loader, the owners' domains and pin.h
-        run: dnf install -y --setopt=install_weak_deps=False libomx-domain-devel plugin-hostd-contract plugin-hostd-protocol-contract plugin-db-contract omx-clap-contract plugin-db-devel openssl-devel
+      # <plugin-hostd/pqdb.h>, the interface the reader implements, is plugin-hostd-devel's (plugin-hostd#26)
+      - name: Install the contract loader, the owners' domains, pin.h and the interface
+        run: dnf install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types=filelists libomx-contract-domain-devel omx-contract-devel plugin-db-devel openssl-devel plugin-hostd-devel /usr/share/omx-contract/contract.d/qualification/qualification.json /usr/share/omx-contract/contract.d/machine/machine.json /usr/share/omx-contract/contract.d/probe/probe.json /usr/share/omx-contract/contract.d/plugin-db/plugin-db.json /usr/share/omx-contract/contract.d/hosting/hosting.json
       - uses: actions/checkout@v4
       # an ordinary run builds against the channel: refuse an omx package from the staging channel
       - name: Every omx package comes from the channel
@@ -142,48 +168,54 @@ jobs:
           if [ "$DEVEL_PR" != true ] && grep staging /tmp/from-repo; then echo "a package above came from the staging channel: an ordinary run builds against the channel"; exit 1; fi
       - run: make check
       # the hosting exception of the store spec (section 3.4) ends when omx-clap ships a `hosting` domain: fail while
-      # its main holds contract.d/hosting/hosting.json and the reader still skips that domain (a read-only clone). main
-      # by name: the default branch is devel, where a domain lands before it ships
+      # the installed contract directory holds hosting/hosting.json (omx-clap-contract, installed above) and the reader
+      # still skips that domain. The installed directory, never a clone of omx-clap (owner ruling 2026-12-17)
       - name: The hosting exception ends with omx-clap's hosting domain
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch main https://github.com/Open-Mixer/omx-clap-core.git /tmp/omx-clap
-          sh tools/hosting-skip-ends.sh /tmp/omx-clap src/pqdb.c
+          sh tools/hosting-skip-ends.sh "$(pkg-config --variable=contractdir omx-contract-domain)" src/pqdb.c
 
   # The layer writer (tools/qualification_db.py put and delete, and the command): its refusals by name. The words are the
-  # owners' own, read from the same branch of theirs (tools/sibling_contract.py assembles the contract directory from these clones:
-  # qualification and machine are plugin-hostd's, probe plugin-hostd-protocol's); the hosting words are the data/ of
-  # omx-clap-core's contract.d/hosting, from its clone siblings/omx-clap-core.
+  # owners' own as their contract packages install them (tools/installed_contract.py assembles the contract directory
+  # from the installed one), never a checkout of their owners (owner ruling 2026-12-17: no release cycle through one).
   layer-writer:
     name: the layer writer refuses by name
-    runs-on: ubuntu-latest
+    needs: cells
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
-    env:
-      PDQ_SIBLINGS: ${{ github.workspace }}/siblings
-      # the owners' words of the branch this change lands on: a pull request into devel reads the siblings' devel, and so
-      # does a dispatch off main (its lane branch is no sibling's); a push to main reads main
-      PDQ_REF: origin/${{ github.base_ref || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && 'devel') || github.ref_name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.cells.outputs.rpm) }}
+    container:
+      image: ${{ matrix.cell.image }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install the tools
+        run: dnf install -y --setopt=install_weak_deps=False git dnf5-plugins python3 python3-jsonschema pkgconf-pkg-config sqlite
+      - name: Add the OpenMixer repository
+        uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1
+        with:
+          devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
+          devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
+          staging: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+      # <plugin-hostd/pqdb.h>, the interface the writer's functions are declared in, is plugin-hostd-devel's
+      # (plugin-hostd#26): the installed package (the tests' default path), never a clone of plugin-hostd
+      - name: Install the contract loader, the owners' domains and the interface
+        run: dnf install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types=filelists libomx-contract-domain-devel plugin-hostd-devel /usr/share/omx-contract/contract.d/qualification/qualification.json /usr/share/omx-contract/contract.d/machine/machine.json /usr/share/omx-contract/contract.d/probe/probe.json /usr/share/omx-contract/contract.d/plugin-db/plugin-db.json /usr/share/omx-contract/contract.d/hosting/hosting.json
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-hostd, path: siblings/plugin-hostd, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-hostd-protocol, path: siblings/plugin-hostd-protocol, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-db, path: siblings/plugin-db, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/omx-clap-core, path: siblings/omx-clap-core, fetch-depth: 0}
-      - run: sudo apt-get install -y --no-install-recommends python3-jsonschema
-      # every test reads the siblings' words: a skip means a sibling was not found where tools/sibling_contract.py
-      # reads it (siblings/<repository>), and a run that skips is red
+      # every test reads the installed words: a skip means a domain was not installed where tools/installed_contract.py
+      # reads it (it names the package), and a run that skips is red
       - run: |
           set -o pipefail
           python3 -m unittest tools/test_qualification_db_write.py 2>&1 | tee unittest.log
           ! grep -q 'skipped=' unittest.log
 
   # The base database (tools/records-db.py) over every record of records/: the round trip, the counts, the refusals. The
-  # words are the owners' own, read from the same branch of theirs (tools/sibling_contract.py, as for the layer writer); the hosting
-  # words are omx-clap-core's contract.d/hosting, from its clone siblings/omx-clap-core. The records go in through the
+  # words are the owners' own as their contract packages install them (tools/installed_contract.py, as for the layer
+  # writer). The records go in through the
   # command (plugin-qualification-db put --base), so the job builds it in a release cell, as the reader job does.
   records-db:
     name: the base database round-trips records/ (${{ matrix.cell.image }}, ${{ matrix.cell.arch }})
@@ -197,10 +229,6 @@ jobs:
     container:
       image: ${{ matrix.cell.image }}
     env:
-      PDQ_SIBLINGS: ${{ github.workspace }}/siblings
-      # the owners' words of the branch this change lands on: a pull request into devel reads the siblings' devel, and so
-      # does a dispatch off main (its lane branch is no sibling's); a push to main reads main
-      PDQ_REF: origin/${{ github.base_ref || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && 'devel') || github.ref_name }}
       # the records go in through the C writer (plugin-qualification-db put --base), built below
       PDQ_COMMAND: build/plugin-qualification-db
     defaults:
@@ -215,26 +243,58 @@ jobs:
           devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
           devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
           staging: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
-      - name: Install the contract loader and pin.h the command builds with
-        run: dnf install -y --setopt=install_weak_deps=False libomx-domain-devel plugin-db-devel openssl-devel
+      - name: Install the contract loader, pin.h the command builds with, and the owners' domains
+        # <plugin-hostd/pqdb.h>, the interface the command's library implements, is plugin-hostd-devel's (plugin-hostd#26):
+        # make cmd builds that library, so this job installs it as the reader's job does
+        run: dnf install -y --setopt=install_weak_deps=False --setopt=optional_metadata_types=filelists libomx-contract-domain-devel omx-contract-devel plugin-db-devel openssl-devel plugin-hostd-devel /usr/share/omx-contract/contract.d/qualification/qualification.json /usr/share/omx-contract/contract.d/machine/machine.json /usr/share/omx-contract/contract.d/probe/probe.json /usr/share/omx-contract/contract.d/plugin-db/plugin-db.json /usr/share/omx-contract/contract.d/hosting/hosting.json
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-hostd, path: siblings/plugin-hostd, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-hostd-protocol, path: siblings/plugin-hostd-protocol, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/plugin-db, path: siblings/plugin-db, fetch-depth: 0}
-      - uses: actions/checkout@v4
-        with: {repository: Open-Mixer/omx-clap-core, path: siblings/omx-clap-core, fetch-depth: 0}
-      - name: The sibling clones are git directories this job may read
+      - name: The checkout is a git directory this job may read
         run: git config --global --add safe.directory '*'
       - run: make cmd
-      # every test reads the siblings' words and builds through the command: a skip means a sibling was not found where
-      # tools/sibling_contract.py reads it (siblings/<repository>) or the command was not built, and a run that skips is red
+      # every test reads the installed words and builds through the command: a skip means a domain was not installed
+      # where tools/installed_contract.py reads it (it names the package) or the command was not built, and a run that skips is red;
+      # tools/test_rpi5_store_form.py puts the rpi5 producer's records through the same loader (issue #17)
       - run: |
           set -o pipefail
-          python3 -m unittest tools/test_records_db.py 2>&1 | tee unittest.log
+          python3 -m unittest tools/test_records_db.py tools/test_rpi5_store_form.py 2>&1 | tee unittest.log
           ! grep -q 'skipped=' unittest.log
+
+  # THE READER AGAINST THE DAEMON (owner rulings 2026-12-17, plugin-hostd#26 and #10 here; 3b: no sibling's source is
+  # checked out or compiled here): plugin-hostd's own tests read a double of <plugin-hostd/pqdb.h>, so this reader is
+  # tested against the daemon here, by plugin-hostd's store tests as plugin-hostd-tests installs them (the qualcost test
+  # and every store test of the daemon suite), with this build's library as the reader and test/hostd_fixture.py
+  # writing real stores (make check-hostd)
+  reader-against-daemon:
+    name: the reader under plugin-hostd's tests (${{ matrix.cell.image }}, ${{ matrix.cell.arch }})
+    needs: cells
+    runs-on: ${{ github.event.repository.private && 'arc-freemixer' || github.event.pull_request.head.repo.fork && 'ubuntu-latest' || vars.OMX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.cells.outputs.rpm) }}
+    container:
+      image: ${{ matrix.cell.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install the build tools
+        run: dnf install -y --setopt=install_weak_deps=False git dnf5-plugins gcc make python3 pkgconf-pkg-config sqlite-devel diffutils procps-ng util-linux
+      - name: Add the OpenMixer repository
+        uses: Open-Mixer/.github/.github/actions/add-openmixer@openmixer-v1
+        with:
+          devel-channel: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_CHANNEL || '' }}
+          devel-base: ${{ ((startsWith(github.event_name, 'pull_request') && github.base_ref == 'devel') || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) && vars.OMX_DEVEL_BASE || '' }}
+          staging: ${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
+      - uses: actions/checkout@v4
+      - name: The build dependencies of the reader, from its spec
+        run: dnf builddep -y --setopt=install_weak_deps=False packaging/plugin-qualification-db-base.spec
+      # plugin-hostd's store tests, built when plugin-hostd was, and the header and the installed domains they read
+      # (plugin-hostd-tests requires plugin-hostd-devel and, through plugin-hostd, plugin-hostd-contract)
+      - name: plugin-hostd's store tests, from the channel
+        run: dnf install -y --setopt=install_weak_deps=False plugin-hostd-tests
+      - run: make check-hostd
 
   # the commit messages, private references and layout every OpenMixer repository is held to
   public-sources:

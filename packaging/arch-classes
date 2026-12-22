@@ -1,4 +1,4 @@
-# The architectures plugin-qualification-records is built for, and the machine classes each one carries: every set
+# The architectures plugin-qualification-db-base is built for, and the machine classes each one carries: every set
 # under records/<class>/ goes into the package of its class's architecture, at /usr/share/omx/qualification/<class>/.
 # debian/rules and the spec (through tools/sets.py) and tools/sets.py check read this file.
 #

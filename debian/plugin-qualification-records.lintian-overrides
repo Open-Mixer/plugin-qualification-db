@@ -1,5 +1,0 @@
-# the record and probe file names are the plugin, its version and its hash, as plugin-qualify writes them
-plugin-qualification-records: package-has-long-file-name *
-# a data-only package built per architecture: each architecture carries the records of its own machine classes
-plugin-qualification-records: arch-dep-package-has-big-usr-share *
-plugin-qualification-records: initial-upload-closes-no-bugs

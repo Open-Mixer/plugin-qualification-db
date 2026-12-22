@@ -4,7 +4,8 @@
  * sections 2, 6 and 6.1). The only program that reads PLUGIN_QUALIFICATION_DB_BASE, PLUGIN_QUALIFICATION_DB_USER and
  * OMX_CONTRACT_PATH. */
 #define _GNU_SOURCE
-#include <plugin-qualification-db/pqdb.h>
+#include <plugin-hostd/pqdb.h>
+#include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
 #include <pwd.h>
 #include <stdio.h>
@@ -15,6 +16,9 @@
 #define INSTALLED_BASE "/usr/share/omx/qualification/qualification.sqlite"
 #define HOME_SUFFIX "/.local/share/omx/qualification/qualification.sqlite"
 
+/** The command's usage, on standard error.
+ * PRE: none.
+ * POST: none (the text on standard error is its only effect). */
 static void usage(void)
 {
     fprintf(stderr,
@@ -23,8 +27,10 @@ static void usage(void)
         "           --pkg-distro D --pkg-arch A] [--binary-path P] [--layer user|base] [--records] --json [common options]\n"
         "       plugin-qualification-db counts [--layer user|base] --json [common options]\n"
         "       plugin-qualification-db check [common options]\n"
-        "       plugin-qualification-db put --scope user|system --offer WORD --host-class WORD [writer options] < record\n"
-        "       plugin-qualification-db put --base FILE --set CLASS/SET [--contract-dir DIR] FILE-NAME... < records\n"
+        "       plugin-qualification-db put --scope user|system --offer WORD --host-class WORD --depth WORD --under-load 0|1\n"
+        "           [writer options] < record\n"
+        "       plugin-qualification-db put --base FILE --set CLASS/SET --depth WORD --under-load 0|1 [--contract-dir DIR]\n"
+        "           FILE-NAME... < records\n"
         "       plugin-qualification-db delete --scope user|system --sha256 H --format F --uri U --offer O --host-class C\n"
         "           [writer options]\n"
         "       plugin-qualification-db no-figures --scope user|system --format F --uri U --host H --reason WORD\n"
@@ -76,8 +82,13 @@ static int print_file(const char *path, const char *sha256, const char *scheme, 
     return 0;
 }
 
+/** One answer of `query --json` as a JSON object on one line, the marks among its fields.
+ * PRE: r is an answer and ctx the query's printer (checked).
+ * POST: 0, the walk goes on; a file list or a figure that could not be printed sets the printer's bad flag (checked:
+ *       the flag stays 0 or 1). */
 static int print_result(const pqdb_result *r, void *ctx)
 {
+    OMXC_PRE(r != NULL && ctx != NULL);
     printer *p = ctx;
     const struct { const char *name; const char *v; } words[] = {
         { "layer", r->layer }, { "sha256", r->sha256 }, { "format", r->format }, { "uri", r->uri }, { "offer", r->offer },
@@ -89,7 +100,9 @@ static int print_result(const pqdb_result *r, void *ctx)
     putchar('{');
     for (size_t i = 0; i < sizeof words / sizeof *words; i++)
         field(words[i].name, words[i].v, &first);
-    printf(",\"unpinnable\":%d,\"files\":[", r->unpinnable);
+    printf(",\"unpinnable\":%d,\"depth\":", r->unpinnable);
+    json_string(r->depth);
+    printf(",\"under_load\":%d,\"files\":[", r->under_load);
     if (pqdb_files_scheme(p->db, r, print_file, &n) != 0 || n == 0)
         p->bad = 1;
     printf("],\"rate\":%d,\"quantum\":%d", r->rate, r->quantum);
@@ -110,6 +123,7 @@ static int print_result(const pqdb_result *r, void *ctx)
     if (pqdb_verdicts(p->db, r, print_verdict, &n) != 0)
         p->bad = 1;
     puts("]}");
+    OMXC_POST(p->bad == 0 || p->bad == 1);
     return 0;
 }
 
@@ -211,10 +225,31 @@ static int check_key(const pqdb_result *r, void *ctx)
 
 /* ---- the writer's verbs ---- */
 #define WNAME "plugin-qualification-db"
+/* the command's exit, checked on its way out: 0 success, 1 a refusal (or a store that cannot be read), 2 a usage error */
+#define EXIT_POST(rc) do { int exit_ = (rc); OMXC_POST(exit_ >= 0 && exit_ <= 2); return exit_; } while (0)
 
+/** The --under-load argument as the writer takes it (section 3.11).
+ * PRE: s is given (checked; the command reaches here only with both marks given).
+ * POST: 0 for "0", 1 for "1", and -1 for any other text, which the writer refuses by name (field-type) (checked). */
+static int under_load_of(const char *s)
+{
+    OMXC_PRE(s != NULL);
+    int v = strcmp(s, "0") == 0 ? 0 : strcmp(s, "1") == 0 ? 1 : -1;
+    OMXC_POST(v >= -1 && v <= 1);
+    return v;
+}
+
+/** A refusal's line.
+ * PRE: e a refusal (its code NULL: the line says "refused").
+ * POST: 1, the exit of a refusal, after one line `plugin-qualification-db: refused: <code>: <why>` on standard error
+ *       with a non-empty code. */
 static int refused(const pqdb_error *e)
 {
-    fprintf(stderr, WNAME ": refused: %s: %s\n", e->code ? e->code : "refused", e->message);
+    const char *code;
+    OMXC_PRE(e != NULL);
+    code = e->code ? e->code : "refused";
+    fprintf(stderr, WNAME ": refused: %s: %s\n", code, e->message);
+    OMXC_POST(code[0] != 0);
     return 1;
 }
 
@@ -270,10 +305,13 @@ static int next_document(const char *p, const char *end, const char **start, con
     return -1;
 }
 
+/** The writer verbs: put, delete and no-figures.
+ * PRE: verb one of "put", "delete" or "no-figures"; argv holds argc >= 2 strings, argv[2...] the verb's options.
+ * POST: 0 (written, nothing printed), 1 (a refusal, named on standard error, nothing written) or 2 (a usage error), checked. */
 static int writer_main(const char *verb, int argc, char **argv)
 {
     const char *scope = NULL, *offer = NULL, *cls = NULL, *root = NULL, *cdir = NULL, *sha = NULL, *format = NULL;
-    const char *uri = NULL, *host = NULL, *reason = NULL, *at = NULL, *base = NULL, *set = NULL;
+    const char *uri = NULL, *host = NULL, *reason = NULL, *at = NULL, *base = NULL, *set = NULL, *depth = NULL, *load = NULL;
     const char **files = NULL, **names = NULL;
     int nfiles = 0, nnames = 0, rc;
     int is_put = strcmp(verb, "put") == 0, is_delete = strcmp(verb, "delete") == 0, is_nf = strcmp(verb, "no-figures") == 0;
@@ -281,9 +319,10 @@ static int writer_main(const char *verb, int argc, char **argv)
     pqdb_error err = { NULL, "" };
     pqdb_scope sc;
 
+    OMXC_PRE(verb && argc >= 2 && argv && (strcmp(verb, "put") == 0 || strcmp(verb, "delete") == 0 || strcmp(verb, "no-figures") == 0));
     files = calloc((size_t)argc, sizeof *files);
     names = calloc((size_t)argc, sizeof *names);
-    if (!files || !names) { fprintf(stderr, WNAME ": out of memory\n"); return 1; }
+    if (!files || !names) { fprintf(stderr, WNAME ": out of memory\n"); EXIT_POST(1); }
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
         const char **target = NULL;
@@ -294,6 +333,8 @@ static int writer_main(const char *verb, int argc, char **argv)
         else if ((is_put || is_delete) && strcmp(a, "--host-class") == 0) target = &cls;
         else if (is_put && strcmp(a, "--base") == 0) target = &base;
         else if (is_put && strcmp(a, "--set") == 0) target = &set;
+        else if (is_put && strcmp(a, "--depth") == 0) target = &depth;
+        else if (is_put && strcmp(a, "--under-load") == 0) target = &load;
         else if (is_delete && strcmp(a, "--sha256") == 0) target = &sha;
         else if ((is_delete || is_nf) && strcmp(a, "--format") == 0) target = &format;
         else if ((is_delete || is_nf) && strcmp(a, "--uri") == 0) target = &uri;
@@ -301,18 +342,24 @@ static int writer_main(const char *verb, int argc, char **argv)
         else if (is_nf && strcmp(a, "--reason") == 0) target = &reason;
         else if (is_nf && strcmp(a, "--at") == 0) target = &at;
         else if (is_nf && strcmp(a, "--file") == 0) {
-            if (++i >= argc) { usage(); return 2; }
+            if (++i >= argc) { usage(); EXIT_POST(2); }
             files[nfiles++] = argv[i];
             continue;
         } else if (is_put && base && a[0] != '-') {
             names[nnames++] = a;
             continue;
-        } else { usage(); return 2; }
-        if (++i >= argc) { usage(); return 2; }
+        } else { usage(); EXIT_POST(2); }
+        if (++i >= argc) { usage(); EXIT_POST(2); }
         *target = argv[i];
     }
     if (!cdir) cdir = getenv("OMX_CONTRACT_PATH");
     if (cdir && !*cdir) cdir = NULL;
+    /* the marks of a put (section 3.11) are not optional; an --under-load that is not 0 or 1 reaches the writer as -1,
+       which refuses it by name */
+    if (is_put && (!depth || !load)) {
+        fprintf(stderr, WNAME ": put takes --depth WORD and --under-load 0|1\n");
+        EXIT_POST(2);
+    }
 
     if (is_put && base) {   /* the records of one set into a base being built */
         char *in, setclass[256];
@@ -325,22 +372,22 @@ static int writer_main(const char *verb, int argc, char **argv)
             (size_t)(cls_end - set) >= sizeof setclass) {
             fprintf(stderr, WNAME ": put --base takes --set CLASS/SET and the records' file names, and no --scope, --offer, "
                     "--host-class or --root\n");
-            return 2;
+            EXIT_POST(2);
         }
         snprintf(setclass, sizeof setclass, "%.*s", (int)(cls_end - set), set);
-        if (!(in = read_stdin(&len))) { fprintf(stderr, WNAME ": refused: file-unreadable: standard input: cannot be read\n"); return 1; }
+        if (!(in = read_stdin(&len))) { fprintf(stderr, WNAME ": refused: file-unreadable: standard input: cannot be read\n"); EXIT_POST(1); }
         docs = calloc((size_t)nnames + 1, sizeof *docs);
         docs_buf = calloc((size_t)nnames + 1, sizeof *docs_buf);
         names_buf = calloc((size_t)nnames + 1, sizeof *names_buf);
         offers_buf = calloc((size_t)nnames + 1, sizeof *offers_buf);
-        if (!docs || !docs_buf || !names_buf || !offers_buf) { fprintf(stderr, WNAME ": out of memory\n"); return 1; }
+        if (!docs || !docs_buf || !names_buf || !offers_buf) { fprintf(stderr, WNAME ": out of memory\n"); EXIT_POST(1); }
         for (p = in; ; p = stop) {
             int got = next_document(p, in + len, &start, &stop);
             if (got == 0) break;
             if (got < 0 || n >= nnames) {
                 fprintf(stderr, WNAME ": refused: file-unreadable: standard input: %s\n",
                         got < 0 ? "a document that does not close, or is no object" : "more documents than file names");
-                return 1;
+                EXIT_POST(1);
             }
             docs_buf[n] = strndup(start, (size_t)(stop - start));
             docs[n] = docs_buf[n];
@@ -348,7 +395,7 @@ static int writer_main(const char *verb, int argc, char **argv)
         }
         if (n != nnames) {
             fprintf(stderr, WNAME ": refused: file-unreadable: standard input: %d documents for %d file names\n", n, nnames);
-            return 1;
+            EXIT_POST(1);
         }
         for (int i = 0; i < n; i++) {
             /* <name>.<offer>.qualification.json: the offer is the last dotted word before the suffix */
@@ -358,62 +405,65 @@ static int writer_main(const char *verb, int argc, char **argv)
             if (strchr(f, '/') || fl <= sl || strcmp(f + fl - sl, suffix) != 0 || !(stem = strndup(f, fl - sl)) ||
                 !(dot = strrchr(stem, '.')) || dot == stem || !dot[1]) {
                 fprintf(stderr, WNAME ": refused: file-name: %s/%s: the name is <name>.<offer>.qualification.json\n", set, f);
-                return 1;
+                EXIT_POST(1);
             }
             *dot = 0;
             names_buf[i] = stem;
             offers_buf[i] = dot + 1;
         }
         rc = pqdb_put_base(base, setclass, cls_end + 1, cdir, n, docs, (const char *const *)names_buf,
-                           (const char *const *)offers_buf, &at_i, &err);
-        return rc ? refused(&err) : 0;
+                           (const char *const *)offers_buf, depth, under_load_of(load), &at_i, &err);
+        EXIT_POST(rc ? refused(&err) : 0);
     }
     if (!scope || (strcmp(scope, "user") != 0 && strcmp(scope, "system") != 0)) {
         fprintf(stderr, WNAME ": --scope is user or system\n");
-        return 2;
+        EXIT_POST(2);
     }
-    if (set || nnames) { usage(); return 2; }
+    if (set || nnames) { usage(); EXIT_POST(2); }
     sc = strcmp(scope, "system") == 0 ? PQDB_SCOPE_SYSTEM : PQDB_SCOPE_USER;
     if (root && snprintf(layer, sizeof layer, "%s/qualification.sqlite", root) >= (int)sizeof layer) {
         fprintf(stderr, WNAME ": --root: the path is too long\n");
-        return 2;
+        EXIT_POST(2);
     }
     if (is_put) {
         char *in;
         size_t len;
-        if (!offer || !cls) { usage(); return 2; }
-        if (!(in = read_stdin(&len))) { fprintf(stderr, WNAME ": refused: file-unreadable: standard input: cannot be read\n"); return 1; }
-        rc = pqdb_put(sc, root ? layer : NULL, cdir, in, offer, cls, &err);
+        if (!offer || !cls) { usage(); EXIT_POST(2); }
+        if (!(in = read_stdin(&len))) { fprintf(stderr, WNAME ": refused: file-unreadable: standard input: cannot be read\n"); EXIT_POST(1); }
+        rc = pqdb_put(sc, root ? layer : NULL, cdir, in, offer, cls, depth, under_load_of(load), &err);
         free(in);
-        return rc ? refused(&err) : 0;
+        EXIT_POST(rc ? refused(&err) : 0);
     }
     if (is_delete) {
-        if (!sha || !format || !uri || !offer || !cls) { usage(); return 2; }
+        if (!sha || !format || !uri || !offer || !cls) { usage(); EXIT_POST(2); }
         rc = pqdb_delete(sc, root ? layer : NULL, cdir, sha, format, uri, offer, cls, &err);
-        return rc ? refused(&err) : 0;
+        EXIT_POST(rc ? refused(&err) : 0);
     }
     {
         const char **path = calloc((size_t)nfiles + 1, sizeof *path), **digest = calloc((size_t)nfiles + 1, sizeof *digest);
-        if (!format || !uri || !host) { usage(); return 2; }
-        if (!path || !digest) { fprintf(stderr, WNAME ": out of memory\n"); return 1; }
+        if (!format || !uri || !host) { usage(); EXIT_POST(2); }
+        if (!path || !digest) { fprintf(stderr, WNAME ": out of memory\n"); EXIT_POST(1); }
         for (int i = 0; i < nfiles; i++) {
             /* <path>=<sha256>, split at the last '=' */
             const char *eq = strrchr(files[i], '=');
             char *pp;
             if (!eq) {
                 fprintf(stderr, WNAME ": refused: field-type: --file %s: not <path>=<sha256>\n", files[i]);
-                return 1;
+                EXIT_POST(1);
             }
-            if (!(pp = strndup(files[i], (size_t)(eq - files[i])))) { fprintf(stderr, WNAME ": out of memory\n"); return 1; }
+            if (!(pp = strndup(files[i], (size_t)(eq - files[i])))) { fprintf(stderr, WNAME ": out of memory\n"); EXIT_POST(1); }
             path[i] = pp;
             digest[i] = eq + 1;
         }
         rc = pqdb_put_no_figures(sc, root ? layer : NULL, cdir, format, uri, host, reason ? reason : "", nfiles, path, digest,
                                  at, &err);
-        return rc ? refused(&err) : 0;
+        EXIT_POST(rc ? refused(&err) : 0);
     }
 }
 
+/** The command.
+ * PRE: argv holds argc strings, argv[0] the program's name.
+ * POST: 0 (success), 1 (a refusal, or a store that cannot be read) or 2 (a usage error), checked. */
 int main(int argc, char **argv)
 {
     const char *base = NULL, *user = NULL, *cdir = NULL, *scope = NULL, *layer = NULL;
@@ -427,12 +477,13 @@ int main(int argc, char **argv)
     char homepath[4096];
     int is_query, is_counts, is_check;
 
-    if (argc < 2) { usage(); return 2; }
+    OMXC_PRE(argc >= 1 && argv && argv[0]);
+    if (argc < 2) { usage(); EXIT_POST(2); }
     verb = argv[1];
     if (strcmp(verb, "put") == 0 || strcmp(verb, "delete") == 0 || strcmp(verb, "no-figures") == 0)
-        return writer_main(verb, argc, argv);
+        EXIT_POST(writer_main(verb, argc, argv));
     is_query = strcmp(verb, "query") == 0; is_counts = strcmp(verb, "counts") == 0; is_check = strcmp(verb, "check") == 0;
-    if (!is_query && !is_counts && !is_check) { usage(); return 2; }
+    if (!is_query && !is_counts && !is_check) { usage(); EXIT_POST(2); }
     for (int i = 2; i < argc; i++) {
         const char *a = argv[i];
         const char **target = NULL;
@@ -444,7 +495,7 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--contract-dir") == 0) target = &cdir;
         else if (strcmp(a, "--scope") == 0) target = &scope;
         else if (strcmp(a, "--layer") == 0 && !is_check) target = &layer;
-        else if (!is_query) { usage(); return 2; }
+        else if (!is_query) { usage(); EXIT_POST(2); }
         else if (strcmp(a, "--sha256") == 0) target = &sha;
         else if (strcmp(a, "--format") == 0) target = &format;
         else if (strcmp(a, "--uri") == 0) target = &uri;
@@ -459,28 +510,28 @@ int main(int argc, char **argv)
         else if (strcmp(a, "--pkg-release") == 0) target = &pk[3];
         else if (strcmp(a, "--pkg-distro") == 0) target = &pk[4];
         else if (strcmp(a, "--pkg-arch") == 0) target = &pk[5];
-        else { usage(); return 2; }
-        if (++i >= argc) { usage(); return 2; }
+        else { usage(); EXIT_POST(2); }
+        if (++i >= argc) { usage(); EXIT_POST(2); }
         if (num) {
             char *end;
             long v = strtol(argv[i], &end, 10);
-            if (!*argv[i] || *end || v < 0 || v > 100000000) { fprintf(stderr, "%s wants a number\n", a); return 2; }
+            if (!*argv[i] || *end || v < 0 || v > 100000000) { fprintf(stderr, "%s wants a number\n", a); EXIT_POST(2); }
             *num = (int)v;
         } else {
             *target = argv[i];
         }
     }
-    if (!is_check && !json) { usage(); return 2; }
-    if (layer && strcmp(layer, "user") != 0 && strcmp(layer, "base") != 0) { fprintf(stderr, "--layer is user or base\n"); return 2; }
+    if (!is_check && !json) { usage(); EXIT_POST(2); }
+    if (layer && strcmp(layer, "user") != 0 && strcmp(layer, "base") != 0) { fprintf(stderr, "--layer is user or base\n"); EXIT_POST(2); }
     /* at a cell the results are the claimants' (pqdb_each follows the claim: section 4), so a record is the one that claims it */
-    if (records && (rate >= 0) != (quantum >= 0)) { fprintf(stderr, "--records at a cell takes --rate and --quantum together\n"); return 2; }
+    if (records && (rate >= 0) != (quantum >= 0)) { fprintf(stderr, "--records at a cell takes --rate and --quantum together\n"); EXIT_POST(2); }
     if (scope) {
-        if (strcmp(scope, "user") != 0 && strcmp(scope, "system") != 0) { fprintf(stderr, "--scope is user or system\n"); return 2; }
-        if (base || have_user || cdir) { fprintf(stderr, "--scope opens the production places: it takes neither --base, --user nor --contract-dir\n"); return 2; }
+        if (strcmp(scope, "user") != 0 && strcmp(scope, "system") != 0) { fprintf(stderr, "--scope is user or system\n"); EXIT_POST(2); }
+        if (base || have_user || cdir) { fprintf(stderr, "--scope opens the production places: it takes neither --base, --user nor --contract-dir\n"); EXIT_POST(2); }
         if (pqdb_open(strcmp(scope, "system") == 0 ? PQDB_SCOPE_SYSTEM : PQDB_SCOPE_USER, &db, &err) != 0) {
             if (is_check) printf("%s %s\n", err.code, err.message);
             else fprintf(stderr, "%s %s\n", err.code, err.message);
-            return 1;
+            EXIT_POST(1);
         }
     } else {
         if (!base) base = getenv("PLUGIN_QUALIFICATION_DB_BASE");
@@ -504,7 +555,7 @@ int main(int argc, char **argv)
                 printf("%s %s\n", err.code, err.message);
             else
                 fprintf(stderr, "%s %s\n", err.code, err.message);
-            return 1;
+            EXIT_POST(1);
         }
     }
     /* no silent hole: an absent base is an empty base layer, and the answer says so (on stderr: stdout holds records only) */
@@ -525,25 +576,25 @@ int main(int argc, char **argv)
         if (rc != 0 && !c.err.code) {
             printf("%s the records could not be read\n", pqdb_code(rc) ? pqdb_code(rc) : "qualification-db.unreadable");
             pqdb_close(db);
-            return 1;
+            EXIT_POST(1);
         }
         if (rc != 0) {
             printf("%s %s\n", c.err.code, c.err.message);
             pqdb_close(db);
-            return 1;
+            EXIT_POST(1);
         }
         puts(pqdb_base_absent(db) ? "ok base-absent" : "ok");
         pqdb_close(db);
-        return 0;
+        EXIT_POST(0);
     }
     if (is_counts) {
         int rc = pqdb_counts(db, layer, print_count, NULL);
         pqdb_close(db);
         if (rc != 0) {
             fprintf(stderr, "%s\n", pqdb_code(rc) ? pqdb_code(rc) : "qualification-db.unreadable");
-            return 1;
+            EXIT_POST(1);
         }
-        return 0;
+        EXIT_POST(0);
     }
     q.sha256 = sha; q.format = format; q.uri = uri; q.offer = offer; q.host_class = cls;
     q.rate = rate; q.quantum = quantum; q.binary_path = bpath; q.layer = layer;
@@ -559,9 +610,9 @@ int main(int argc, char **argv)
             fprintf(stderr, "%s%s%s\n", pqdb_code(rc) ? pqdb_code(rc) : "qualification-db.unreadable", pqdb_message(db) ? " " : "",
                     pqdb_message(db) ? pqdb_message(db) : "");
             pqdb_close(db);
-            return 1;
+            EXIT_POST(1);
         }
         pqdb_close(db);
     }
-    return 0;
+    EXIT_POST(0);
 }

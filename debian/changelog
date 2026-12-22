@@ -1,17 +1,34 @@
-plugin-db-qualification (0.1.14) unstable; urgency=medium
+plugin-qualification-db (0.2.1) unstable; urgency=medium
+
+  * Release of the wave merged on devel.
+  * The rpi5 zynthian-vangelis-fill-1220 records (48000/128, 48000/256,
+    96000/256) are carried in store form: the rpi5 producer writes what
+    the store of schema 7 loads, and the record.package and resourceHints
+    objects stay beside each record in <name>.pending.json.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Fri, 18 Dec 2026 21:39:23 +0100
+
+plugin-qualification-db (0.2.0) unstable; urgency=medium
+
+  * user_version 7: a crash record verifies itself (the crash block: step,
+    rates, signal, reproducer, log); a crash verdict without it is refused
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Thu, 10 Dec 2026 22:55:41 +0100
+
+plugin-qualification-db (0.1.14) unstable; urgency=medium
 
   * release proof: plugin-qualify installed by name; the records only
     recommend it (#146)
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 06 Dec 2026 20:10:00 +0000
 
-plugin-db-qualification (0.1.13) unstable; urgency=medium
+plugin-qualification-db (0.1.13) unstable; urgency=medium
 
   * release: fix forward of the failed v0.1.11 and v0.1.12 tag runs (#141)
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 06 Dec 2026 17:45:00 +0000
 
-plugin-db-qualification (0.1.12) unstable; urgency=medium
+plugin-qualification-db (0.1.12) unstable; urgency=medium
 
   * reader: a step's isolated never stands over the verdict's in-process
     (#131)
@@ -21,14 +38,14 @@ plugin-db-qualification (0.1.12) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 05 Dec 2026 15:26:11 +0000
 
-plugin-db-qualification (0.1.11) unstable; urgency=medium
+plugin-qualification-db (0.1.11) unstable; urgency=medium
 
   * x86-64 Job measures the LV2 packages the console serves; build-package
     follows plugin-qualify 0.20's per-cell sets (#115)
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 01 Dec 2026 22:53:36 +0100
 
-plugin-db-qualification (0.1.10) unstable; urgency=medium
+plugin-qualification-db (0.1.10) unstable; urgency=medium
 
   * reader: pqdb_files_scheme hands each file entry's scheme beside it;
     query --json prints it on every file, the record export on an entry
@@ -36,21 +53,21 @@ plugin-db-qualification (0.1.10) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 01 Dec 2026 18:30:00 +0100
 
-plugin-db-qualification (0.1.9) unstable; urgency=medium
+plugin-qualification-db (0.1.9) unstable; urgency=medium
 
   * reader: a records base older than the reader is migrated in memory on
     open, its file never written (#122)
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 01 Dec 2026 08:04:04 +0100
 
-plugin-db-qualification (0.1.8) unstable; urgency=medium
+plugin-qualification-db (0.1.8) unstable; urgency=medium
 
   * rebuilt against omx-clap 0.37.0 (ABI 23: the CLAP instance and stage
     layouts change, omx-clap-core#278), in the devel wave that builds it
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 30 Nov 2026 11:40:18 +0100
 
-plugin-db-qualification (0.1.7) unstable; urgency=medium
+plugin-qualification-db (0.1.7) unstable; urgency=medium
 
   * debian/control Build-Depends plugin-db-dev, plugin-db's deb of pin.h
     (libplugin-db-dev is no package: the trixie builds of 0.1.6 had unmet
@@ -58,7 +75,7 @@ plugin-db-qualification (0.1.7) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 30 Nov 2026 08:22:46 +0100
 
-plugin-db-qualification (0.1.6) unstable; urgency=medium
+plugin-qualification-db (0.1.6) unstable; urgency=medium
 
   * release: a push to devel inside a wave reads the wave's channel and its
     base
@@ -71,7 +88,7 @@ plugin-db-qualification (0.1.6) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sun, 29 Nov 2026 00:52:22 +0100
 
-plugin-db-qualification (0.1.5) unstable; urgency=medium
+plugin-qualification-db (0.1.5) unstable; urgency=medium
 
   * the reader gives plugin-hostd a record's pin words (pqdb_pin_of) and
     says when the store changed (pqdb_changed)
@@ -84,21 +101,21 @@ plugin-db-qualification (0.1.5) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 28 Nov 2026 16:13:42 +0100
 
-plugin-db-qualification (0.1.4) unstable; urgency=medium
+plugin-qualification-db (0.1.4) unstable; urgency=medium
 
   * The release's install-and-sync proof and the reader take their Fedora
     cells from check-matrix, no Fedora release written into a job (#7).
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 28 Nov 2026 01:45:00 +0100
 
-plugin-db-qualification (0.1.3) unstable; urgency=medium
+plugin-qualification-db (0.1.3) unstable; urgency=medium
 
   * tools/sets.py import leaves an *.unmeasured.json beside the records out
     and names it: an unmeasured record never applies (#70).
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 28 Nov 2026 01:40:00 +0100
 
-plugin-db-qualification (0.1.2) unstable; urgency=medium
+plugin-qualification-db (0.1.2) unstable; urgency=medium
 
   * The writer takes a reason param's word from
     QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS too: plugin-qualify 0.21.3
@@ -112,7 +129,7 @@ plugin-db-qualification (0.1.2) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 27 Nov 2026 09:30:00 +0100
 
-plugin-db-qualification (0.1.1) unstable; urgency=medium
+plugin-qualification-db (0.1.1) unstable; urgency=medium
 
   * The amd64 Debian package joins packaging/release-arches: the full matrix
     serves every package in every cell (owner ruling 2026-11-26), and
@@ -120,7 +137,7 @@ plugin-db-qualification (0.1.1) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 27 Nov 2026 03:25:32 +0100
 
-plugin-db-qualification (0.1.0) unstable; urgency=medium
+plugin-qualification-db (0.1.0) unstable; urgency=medium
 
   * The version is 0.MAJOR.MINOR, as every OpenMixer package's until 1.0;
     the date stamp moves to the RPM Release, 0.1.0-2026112601 (#81). The
@@ -133,7 +150,7 @@ plugin-db-qualification (0.1.0) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 26 Nov 2026 22:00:00 +0100
 
-plugin-db-qualification (2026112401) unstable; urgency=medium
+plugin-qualification-db (2026112401) unstable; urgency=medium
 
   * plugin-qualification-db-write reads the hosting words from the contract
     package omx-clap, <contractdir>/3/omx-clap/, where omx-clap 0.34.0
@@ -152,7 +169,7 @@ plugin-db-qualification (2026112401) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 24 Nov 2026 14:38:00 +0100
 
-plugin-db-qualification (2026112201) unstable; urgency=medium
+plugin-qualification-db (2026112201) unstable; urgency=medium
 
   * The record check reads the provenance words from the `qualification`
     domain, plugin-hostd's, and the build requires plugin-hostd-contract
@@ -167,7 +184,7 @@ plugin-db-qualification (2026112201) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Sat, 21 Nov 2026 12:00:00 +0100
 
-plugin-db-qualification (2026112001) unstable; urgency=medium
+plugin-qualification-db (2026112001) unstable; urgency=medium
 
   * An absent base is an empty base layer (#36): the reader opens with no
     base, says so in one stderr line, and pqdb_base_absent reports it;
@@ -204,7 +221,7 @@ plugin-db-qualification (2026112001) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Fri, 20 Nov 2026 19:39:24 +0100
 
-plugin-db-qualification (2026111901) unstable; urgency=medium
+plugin-qualification-db (2026111901) unstable; urgency=medium
 
   * The qualification store's C reader, libplugin-qualification-db0, and its
     command plugin-qualification-db, widened to the store spec (#22, #28):
@@ -222,7 +239,7 @@ plugin-db-qualification (2026111901) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Thu, 19 Nov 2026 22:35:30 +0100
 
-plugin-db-qualification (2026111001) unstable; urgency=medium
+plugin-qualification-db (2026111001) unstable; urgency=medium
 
   * aarch64 rpm: the rpi5 class's sets, as the arm64 deb carries them, so a
     package that depends on the records installs on Fedora aarch64. The
@@ -230,14 +247,14 @@ plugin-db-qualification (2026111001) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 10 Nov 2026 17:30:00 +0100
 
-plugin-db-qualification (2026110902) unstable; urgency=medium
+plugin-qualification-db (2026110902) unstable; urgency=medium
 
   * amd64 and x86_64: the x86-64 class's ten fedora44 sets, provisional tier,
     now that plugin-qualify 0.20.1 is in the channel. arm64 is unchanged.
 
  -- Pau Aliagas <linuxnow@gmail.com>  Tue, 10 Nov 2026 14:00:00 +0100
 
-plugin-db-qualification (2026110901) unstable; urgency=medium
+plugin-qualification-db (2026110901) unstable; urgency=medium
 
   * One package, plugin-qualification-records, the same name on every
     platform, built per architecture. Its files stay at
@@ -273,7 +290,7 @@ plugin-db-qualification (2026110901) unstable; urgency=medium
 
  -- Pau Aliagas <linuxnow@gmail.com>  Mon, 09 Nov 2026 12:00:00 +0100
 
-plugin-db-qualification (2026110602) unstable; urgency=medium
+plugin-qualification-db (2026110602) unstable; urgency=medium
 
   * The rpi5 zynthian-vangelis set measured again by plugin-qualify 0.19:
     1863 records, every LV2 plugin also run under omx-clap-host's LV2

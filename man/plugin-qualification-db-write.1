@@ -1,6 +1,6 @@
 .\" SPDX-License-Identifier: GPL-3.0-or-later
 .\" Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-.TH PLUGIN-QUALIFICATION-DB-WRITE 1 2026-11-19 plugin-db-qualification "User Commands"
+.TH PLUGIN-QUALIFICATION-DB-WRITE 1 2026-11-19 plugin-qualification-db "User Commands"
 .SH NAME
 plugin-qualification-db-write \- put and delete records in the OpenMixer qualification store's layers
 .SH SYNOPSIS
@@ -10,6 +10,10 @@ plugin-qualification-db-write \- put and delete records in the OpenMixer qualifi
 .I word
 .B \-\-host\-class
 .I word
+.B \-\-depth
+.I word
+.B \-\-under\-load
+.IR 0 | 1
 .RB [ \-\-contract\-dir
 .IR dir ]
 .br
@@ -30,8 +34,9 @@ plugin-qualification-db-write \- put and delete records in the OpenMixer qualifi
 .SH DESCRIPTION
 .B put
 reads one qualification record, the JSON document of plugin-qualify.qualification-record/1, on standard input and
-replaces, whole and in one transaction, the layer's record of the same key (sha256, format, uri, offer, host class). The
-layer is created from the installed DDL when its file is absent. Every word is checked against the contract domains;
+replaces, whole and in one transaction, the layer's record of the same key (sha256, format, uri, offer, host class), with
+the marks of the run that measured it: its depth, a word of QUALIFICATION_DEPTHS, and whether the machine was under load
+(0 or 1). The layer is created from the installed DDL when its file is absent. Every word is checked against the contract domains;
 the binary's path must be relative to the install root, its file list ordered, unique and not empty, and the key's
 SHA-256 the one of the entry at that path.
 .PP
@@ -44,7 +49,7 @@ no item of the installed domains holds is refused (migration-word-unknown) and t
 .PP
 The user scope's layer is ~/.local/share/omx/qualification/qualification.sqlite, the system scope's
 /var/lib/omx/qualification/qualification.sqlite. The contract directory is \-\-contract\-dir, then OMX_CONTRACT_PATH,
-then the contractdir of libomx-domain.pc.
+then the contractdir of omx-contract-domain.pc.
 .PP
 .BR plugin-qualification-db (1)
 writes the layers with the same inputs, the same checks and the same refusals

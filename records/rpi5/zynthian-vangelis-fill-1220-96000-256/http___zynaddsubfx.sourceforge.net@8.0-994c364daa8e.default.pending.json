@@ -1,0 +1,10 @@
+{
+  "package": {
+    "format": "deb",
+    "name": "zynaddsubfx-lv2",
+    "version": "3.0.6",
+    "release": "7",
+    "distro": "trixie",
+    "arch": "arm64"
+  }
+}

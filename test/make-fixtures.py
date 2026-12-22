@@ -23,6 +23,7 @@ WORD_CHECK = [
     ("plugin", "format", "plugin-db", "PLUGIN_DB_ADDRESS_FORMATS"),
     ("record_set", "host_class", "qualification", "QUALIFICATION_HOST_CLASSES"),
     ("record", "host_class", "qualification", "QUALIFICATION_HOST_CLASSES"),
+    ("record", "depth", "qualification", "QUALIFICATION_DEPTHS"),
     ("record_set", "tier", "qualification", "QUALIFICATION_SET_TIERS"),
     ("record_set", "host_profile", "qualification", "QUALIFICATION_HOST_PROFILES"),
     ("verdict", "host", "qualification", "QUALIFICATION_HOST_PROFILES"),
@@ -81,19 +82,20 @@ def cell(rate, quantum, cost=None, lat=(None, None), mem=None, outcome="probe.ok
 
 def rec(key, offer, cls, cells, set=None, pkg=None, adapter_code=None, cell_code=None, verdict_rating="qualified",
         bpath=None, files=None, layout=None, unpinnable=None, tested=None, offered=False, tier="reference",
-        measured="2026-11-09", reasons=(), steps=(), verdict_measured=1, history=()):
+        measured="2026-11-09", reasons=(), steps=(), verdict_measured=1, history=(), depth="full", under_load=0):
     """bpath: the binary's path below its install root (default: the file's own name); files: the per-file list as
     (path, sha256) in byte order of the path, which holds bpath at the key's SHA-256 (default: that one entry);
     layout: (scheme, sha256); unpinnable: 1 for a record that holds it; tested: testedVersion;
     offered: the record has a tier_offered row (a tier the plugin is offered on); tier: the tier of the record's set
     (record_set.tier); measured: its set's measurement date (record_set.measured); reasons: the (rating, code) of the
     omx-clap-host verdict's reasons; steps: the run's (step, result) in order; verdict_measured: that verdict's measured; history: the adjust blocks, each
-    (host class, [(host, measured word, adjusted word or None)])."""
+    (host class, [(host, measured word, adjusted word or None)]); depth, under_load: the run's marks (user_version 6)."""
     bpath = bpath or key[2].split(":")[-1] + (".clap" if key[1] == "clap" else ".so")
     return dict(key=key, offer=offer, cls=cls, cells=cells, set=set, pkg=pkg, adapter_code=adapter_code,
                 cell_code=cell_code, verdict_rating=verdict_rating, bpath=bpath, files=files or [(bpath, key[0])],
                 layout=layout or (None, None), unpinnable=unpinnable, tested=tested, offered=offered, tier=tier,
-                measured=measured, reasons=reasons, steps=steps, verdict_measured=verdict_measured, history=history)
+                measured=measured, reasons=reasons, steps=steps, verdict_measured=verdict_measured, history=history,
+                depth=depth, under_load=under_load)
 
 BASE = [
     rec((P1, "clap", "urn:p1"), "default", "x86-64", set="fedora44-48000-256", adapter_code="omx-clap-host.signal-SIGSEGV",
@@ -121,7 +123,8 @@ USER = [
     rec((P2, "clap", "urn:p2"), "custom", "x86-64", offered=True, cells=[cell(48000, 256, (7.0, 95, 8.0), (1, 2), (3, 4))]),
     rec((P2, "clap", "urn:p2"), "default", "rpi5", cells=[cell(48000, 256, (9.0, 95, 10.0), (1, 2), (3, 4))]),
     # the same name in another case: a different path
-    rec((P5, "clap", "urn:p5"), "default", "x86-64", bpath="P1.clap", cells=[cell(48000, 256, (30.0, 95, 31.0), (1, 2), (3, 4))]),
+    rec((P5, "clap", "urn:p5"), "default", "x86-64", bpath="P1.clap", cells=[cell(48000, 256, (30.0, 95, 31.0), (1, 2), (3, 4))],
+        depth="quick", under_load=1),   # a first-use check on a live console: quick, under load
 ]
 
 def word_checks(c, unchecked=()):
@@ -174,7 +177,7 @@ def build(path, layer, records, version=VERSION, adapter_code_override=None, fil
             if skey not in sets:
                 sets[skey] = len(sets) + 1
                 c.execute("INSERT INTO record_set VALUES (?, ?, ?, 'plugin-qualify.provenance/1', ?, "
-                          "'omx-clap-host', ?, '2026-11-19', 'plugin-qualification-records', '1')",
+                          "'omx-clap-host', ?, '2026-11-19', 'plugin-qualification-db-base', '1')",
                           (sets[skey], r["cls"], r["set"], r["tier"], r["measured"]))
             set_id = sets[skey]
         pkg = r["pkg"] or (None,) * 6
@@ -185,14 +188,14 @@ def build(path, layer, records, version=VERSION, adapter_code_override=None, fil
             tool_runner, tool_child, probe_file, probe_sha256, probe_bytes, probe_protocol, probe_protocol_version,
             probe_reason, probe_outcome, probe_complete, probe_meets_protocol, probe_loadavg1, probe_cores,
             mc_arch, mc_family, mc_core_band, mc_clock_band, mc_preempt_rt, mc_cstates_limited,
-            adapter_admitted, adapter_host, adapter_measured, adapter_code, adapter_params)
+            adapter_admitted, adapter_host, adapter_measured, adapter_code, adapter_params, depth, under_load)
             VALUES (?, ?, ?, ?, ?, ?, 'plugin-qualify.qualification-record/1', ?, ?, ?, ?, ?, ?, ?,
             '2026-11-19T00:00:00Z', 'run', 'runner', 'child', 'p.probe.json', ?, 10, 'probe', 1,
             'on-request', 'probe.ok', 1, 1, 0.5, 4, 'x86_64', 'zen4', 'cores-4', 'ghz-3', 0, 0,
-            ?, ?, ?, ?, ?)""",
+            ?, ?, ?, ?, ?, ?, ?)""",
                   (rid, pid, set_id, r["cls"], r["offer"], "rec%d" % rid, *pkg, r["bpath"], "e" * 64,
                    1 if code else None, "omx-clap-host" if code else None, 1 if code else None, code,
-                   0 if code else None))
+                   0 if code else None, r["depth"], r["under_load"]))
         # section 3.7: the list holds the binary's entry, and the key is that entry's SHA-256
         if r["offered"]:
             c.execute("INSERT INTO tier_offered VALUES (?, 0, 'isolated')", (rid,))
@@ -331,7 +334,11 @@ def build_records(path):
     c = sqlite3.connect(path)
     c.execute("PRAGMA foreign_keys = ON")
     # record 1 holds every column; 2 is an LV2 record with none of the CLAP-only parts; 3 a CLAP record with an empty extension list
-    fill_nulls(c, "record", "record_id = 1", skip=("pkg_format", "pkg_name", "pkg_version", "pkg_release", "pkg_distro", "pkg_arch", "rules", "latency_line_ms"),
+    fill_nulls(c, "record", "record_id = 1", skip=("pkg_format", "pkg_name", "pkg_version", "pkg_release", "pkg_distro", "pkg_arch", "rules", "latency_line_ms",
+                                               # the crash block (section 3.11) is a record of a probe that crashed, and this one did
+                                               # not: test/test_crash_round_trip.sh exports it
+                                               "crash_step", "crash_rate", "crash_from_rate", "crash_quantum", "crash_signal",
+                                               "crash_reproducer", "crash_log_file", "crash_log_sha256"),
                flags=("host_extensions", "adapter_params", "unpinnable"))
     # strings the JSON must escape or pass through exactly: a non-ASCII letter (2 bytes) and a 4-byte character, the
     # control characters U+0001 and U+001F, the named escapes, a quote and a backslash, and DEL, which is not escaped
@@ -483,12 +490,40 @@ def at_version_1(src, dst, edit=None):
     c.execute("PRAGMA user_version = 1")
     c.commit(); c.close()
 
+def without_6(c):
+    """What 6 added, taken out of an open layer: record.depth and record.under_load, and the word_check row of depth."""
+    c.execute("ALTER TABLE record DROP COLUMN depth")
+    c.execute("ALTER TABLE record DROP COLUMN under_load")
+    c.execute("DELETE FROM word_check WHERE tbl = 'record' AND col = 'depth'")
+
+def at_version_5(src, dst):
+    """A layer at user_version 5, as the writer of 5 wrote it: the layer of `src` without what 6 added."""
+    shutil.copy(src, dst)
+    c = sqlite3.connect(dst)
+    without_6(c)
+    c.execute("PRAGMA user_version = 5")
+    c.commit(); c.close()
+
+def at_version_4(src, dst):
+    """A layer at user_version 4: the layer of `src` without what 5 and 6 added, memory_run_cell.mem_limit_bytes and
+    .mem_limit_mechanism, and the word_check rows of the memory limit mechanisms (schema/migrations/4-to-5.sql)."""
+    shutil.copy(src, dst)
+    c = sqlite3.connect(dst)
+    without_6(c)
+    c.execute("ALTER TABLE memory_run_cell DROP COLUMN mem_limit_bytes")
+    c.execute("ALTER TABLE memory_run_cell DROP COLUMN mem_limit_mechanism")
+    c.execute("DELETE FROM word_check WHERE item = 'QUALIFICATION_MEMORY_LIMIT_MECHANISMS'")
+    c.execute("PRAGMA user_version = 4")
+    c.commit(); c.close()
+
 def at_version_2(src, dst):
-    """A layer at user_version 2, the DDL of 0.1.4's records package (#122): the layer of `src` without what 3 and 4 added,
-    the tables no_figures and no_figures_file, their word_check rows, and record_file.scheme."""
+    """A layer at user_version 2, the DDL of 0.1.4's records package (#122): the layer of `src` without what 3 to 6 added,
+    the tables no_figures and no_figures_file, their word_check rows, record_file.scheme, and record.depth and
+    .under_load."""
     shutil.copy(src, dst)
     c = sqlite3.connect(dst)
     c.execute("PRAGMA foreign_keys = OFF")
+    without_6(c)
     c.execute("DROP TABLE IF EXISTS no_figures_file")
     c.execute("DROP TABLE IF EXISTS no_figures")
     c.execute("DELETE FROM word_check WHERE tbl = 'no_figures'")
@@ -557,6 +592,10 @@ def main(out):
     # a records package at 2 under a reader at 4 (#122), and a base at 1 beside a user layer at 1
     at_version_2(p("base.sqlite"), p("base-v2.sqlite"))
     at_version_1(p("base.sqlite"), p("base-v1.sqlite"))
+    # layers at 4 and at 5 under a reader at 6: each reaches 6 by the steps in order, 4 through 5 (section 3.11)
+    at_version_5(p("user.sqlite"), p("user-v5.sqlite"))
+    at_version_4(p("user.sqlite"), p("user-v4.sqlite"))
+    at_version_5(p("base.sqlite"), p("base-v5.sqlite"))
     build(p("base-next.sqlite"), 0, BASE, version=VERSION + 1)
     build(p("user-next.sqlite"), 1, USER, version=VERSION + 1)
     build(p("base-v0.sqlite"), 0, BASE, version=0)

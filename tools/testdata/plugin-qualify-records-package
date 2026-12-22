@@ -83,7 +83,7 @@ def main(argv):
     cells = grid.split() if isinstance(grid, str) else [f"{c['rate']}/{c['quantum']}" for c in grid] if isinstance(grid, list) else []
     if len(cells) == 1:
         set_ = f"{set_}-{cells[0].split('/')[0]}-{cells[0].split('/')[1]}"
-    pkg = f"plugin-db-qualification-{cls}-{set_}"
+    pkg = f"plugin-qualification-db-{cls}-{set_}"
     prov.update({"schema": "plugin-qualify.distributed-provenance/1", "set": set_, "hostClass": cls,
                  "package": {"name": pkg, "version": version}, "date": time.strftime("%Y-%m-%d")})
     rel = f"./usr/share/omx/qualification/{cls}/{set_}"

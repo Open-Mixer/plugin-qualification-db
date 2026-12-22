@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: GPL-3.0-or-later
 -- Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
--- The qualification store, user_version 5 (this repository's qualification store spec, section 3.3, verbatim, with
+-- The qualification store, user_version 7 (this repository's qualification store spec, section 3.3, verbatim, with
 -- WORD(c) and RELPATH(c) written out as section 3.2 defines them). The writer sets PRAGMA user_version last.
 CREATE TABLE store_info (
   one            INTEGER PRIMARY KEY CHECK (one = 1),
@@ -86,6 +86,8 @@ CREATE TABLE record (
   measured_at    TEXT NOT NULL,
   latency_line_ms REAL,                    -- latencyLineMs: the line the cells' latency_ms stand against; NULL: absent (a record from before it)
   rules          TEXT CHECK (rules IS NULL OR rules GLOB 'plugin-qualify-rules/[0-9]*.[0-9]*'),   -- the rules the verdicts were judged by, a name; NULL: absent
+  depth          TEXT NOT NULL CHECK ((length(depth) > 0 AND instr(depth, ' ') = 0 AND instr(depth, char(9)) = 0 AND instr(depth, char(10)) = 0)),   -- how deep the run went: a word of QUALIFICATION_DEPTHS
+  under_load     INTEGER NOT NULL CHECK (under_load IN (0, 1)),   -- 1: measured on a machine under load (a first-use check on a live console)
   run_id         TEXT NOT NULL,
   tool_runner    TEXT NOT NULL,
   tool_child     TEXT NOT NULL,
@@ -108,6 +110,15 @@ CREATE TABLE record (
   mc_clock_band   TEXT NOT NULL CHECK ((length(mc_clock_band) > 0 AND instr(mc_clock_band, ' ') = 0 AND instr(mc_clock_band, char(9)) = 0 AND instr(mc_clock_band, char(10)) = 0)),
   mc_preempt_rt   INTEGER NOT NULL CHECK (mc_preempt_rt IN (0, 1)),
   mc_cstates_limited INTEGER NOT NULL CHECK (mc_cstates_limited IN (0, 1)),
+  -- the crash block (section 3.11): all NULL unless the probe crashed; a crash names its step and its reproducer
+  crash_step       TEXT CHECK (crash_step IS NULL OR (length(crash_step) > 0 AND instr(crash_step, ' ') = 0 AND instr(crash_step, char(9)) = 0 AND instr(crash_step, char(10)) = 0)),
+  crash_rate       INTEGER,
+  crash_from_rate  INTEGER,
+  crash_quantum    INTEGER,
+  crash_signal     TEXT CHECK (crash_signal IS NULL OR (length(crash_signal) > 0 AND instr(crash_signal, ' ') = 0 AND instr(crash_signal, char(9)) = 0 AND instr(crash_signal, char(10)) = 0)),
+  crash_reproducer TEXT CHECK (crash_reproducer IS NULL OR length(crash_reproducer) > 0),   -- a name: the one command line that replays the step
+  crash_log_file   TEXT,
+  crash_log_sha256 TEXT CHECK (crash_log_sha256 IS NULL OR (length(crash_log_sha256) = 64 AND crash_log_sha256 NOT GLOB '*[^0-9a-f]*')),
   -- behaviour
   lifecycle_cycles INTEGER, lifecycle_failed INTEGER, lifecycle_instantiated INTEGER,
   threads_before INTEGER, threads_after_first_instantiate INTEGER, threads_after_all_freed INTEGER,

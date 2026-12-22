@@ -34,69 +34,81 @@
   "verdicts": [
     {
       "host": "omx-clap-host",
-      "measured": false,
-      "rating": "unknown",
+      "measured": true,
+      "rating": "unsuitable",
       "qualified": false,
       "hosting": "isolated",
       "arm": "declaration",
       "deciding": "probe.crashed",
       "reasons": [
         {
-          "dimension": "rtSafety",
-          "rating": "unknown",
+          "dimension": "stability",
+          "rating": "unsuitable",
           "code": "probe.crashed",
-          "params": {}
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
         }
       ]
     },
     {
       "host": "openmixer-console",
-      "measured": false,
-      "rating": "unknown",
+      "measured": true,
+      "rating": "unsuitable",
       "qualified": false,
       "hosting": "isolated",
       "arm": "declaration",
       "deciding": "probe.crashed",
       "reasons": [
         {
-          "dimension": "rtSafety",
-          "rating": "unknown",
+          "dimension": "stability",
+          "rating": "unsuitable",
           "code": "probe.crashed",
-          "params": {}
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
         }
       ]
     },
     {
       "host": "openmixer-pi-4gb",
-      "measured": false,
-      "rating": "unknown",
+      "measured": true,
+      "rating": "unsuitable",
       "qualified": false,
       "hosting": "isolated",
       "arm": "declaration",
       "deciding": "probe.crashed",
       "reasons": [
         {
-          "dimension": "rtSafety",
-          "rating": "unknown",
+          "dimension": "stability",
+          "rating": "unsuitable",
           "code": "probe.crashed",
-          "params": {}
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
         }
       ]
     },
     {
       "host": "openmixer-pi-8gb",
-      "measured": false,
-      "rating": "unknown",
+      "measured": true,
+      "rating": "unsuitable",
       "qualified": false,
       "hosting": "isolated",
       "arm": "declaration",
       "deciding": "probe.crashed",
       "reasons": [
         {
-          "dimension": "rtSafety",
-          "rating": "unknown",
+          "dimension": "stability",
+          "rating": "unsuitable",
           "code": "probe.crashed",
-          "params": {}
+          "params": {
+            "step": "lifecycle",
+            "signal": "SIGABRT"
+          }
         }
       ]
     }
@@ -113,16 +125,16 @@
   "tiers": {
     "inProcess": {
       "host": "openmixer-console",
-      "measured": false,
+      "measured": true,
       "qualified": false,
-      "rating": "unknown",
+      "rating": "unsuitable",
       "deciding": "probe.crashed"
     },
     "isolated": {
       "host": "omx-clap-host",
-      "measured": false,
+      "measured": true,
       "qualified": false,
-      "rating": "unknown",
+      "rating": "unsuitable",
       "deciding": "probe.crashed"
     },
     "offeredOn": [],
@@ -148,15 +160,15 @@
     {
       "host": "openmixer-console",
       "rate": 96000,
-      "quantum": 1024,
+      "quantum": 256,
       "reasons": [
         {
           "dimension": "cost",
           "rating": "unknown",
-          "code": "hosting.cost.unmeasured-at-rate-and-quantum",
+          "code": "probe.crashed",
           "params": {
             "rate": 96000,
-            "quantum": 1024
+            "quantum": 256
           }
         }
       ]
@@ -316,9 +328,14 @@
       }
     ]
   },
+  "crash": {
+    "step": "lifecycle",
+    "signal": "SIGABRT",
+    "reproducer": "plugin-hostd-probe run --rates 48000,96000 --quantum 512 --wall-s 240 --out repro.probe.json --log repro.stderr.log lv2:urn:juced:DrumSynth"
+  },
   "rejudged": {
-    "at": "2026-11-06T16:34:37.320Z",
-    "by": "plugin-qualify 0.19.1",
+    "at": "2026-12-11T00:00:00.000Z",
+    "by": "plugin-qualify 0.26.0",
     "figures": {
       "tool": {
         "runner": "plugin-hostd-probe 0.18.0",

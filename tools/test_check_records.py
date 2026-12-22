@@ -87,7 +87,7 @@ class ComparisonRecords(unittest.TestCase):
         os.makedirs(self.set)
         probe = b"{}"
         self.write("provenance.json", {"schema": check.PROVENANCE_SCHEMA, "set": "t", "hostClass": "x86-64",
-                                       "package": {"name": "plugin-db-qualification-x86-64-t"}, "hostProfile": "omx-clap-host"})
+                                       "package": {"name": "plugin-qualification-db-x86-64-t"}, "hostProfile": "omx-clap-host"})
         with open(os.path.join(self.set, "a.probe.json"), "wb") as f:
             f.write(probe)
         self.write("a.default.qualification.json", {
@@ -205,9 +205,9 @@ class LeftOut(unittest.TestCase):
         os.makedirs(self.set, exist_ok=True)
         probe = b"{}"
         self.write("provenance.json", {"schema": check.PROVENANCE_SCHEMA, "set": name, "hostClass": "x86-64",
-                                       "package": {"name": f"plugin-db-qualification-x86-64-{name}"},
+                                       "package": {"name": f"plugin-qualification-db-x86-64-{name}"},
                                        "hostProfile": "omx-clap-host", "settings": {"host_class": "x86-64", "clap_extra": "/usr/lib64/clap"},
-                                       "sources": {f"plugin-db-qualification tools/fedora44 (Job), records branch records/fedora44/{name}": "0" * 40},
+                                       "sources": {f"plugin-qualification-db tools/fedora44 (Job), records branch records/fedora44/{name}": "0" * 40},
                                        **(prov or {})})
         with open(os.path.join(self.set, "a.probe.json"), "wb") as f:
             f.write(probe)
@@ -240,7 +240,7 @@ class LeftOut(unittest.TestCase):
         self.assert_refused("a dry run")
 
     def test_a_dry_run_records_branch(self):
-        self.make("t", prov={"sources": {"plugin-db-qualification tools/fedora44 (Job), records branch records/fedora44/dry-rt-dry-1": "0" * 40}})
+        self.make("t", prov={"sources": {"plugin-qualification-db tools/fedora44 (Job), records branch records/fedora44/dry-rt-dry-1": "0" * 40}})
         self.assert_refused("a dry run")
 
     def test_a_dry_run_plugin_path_in_the_settings(self):
@@ -282,7 +282,7 @@ class ProvenanceWords(unittest.TestCase):
         path = os.path.join(self.tmp.name, "records", host_class, "t")
         os.makedirs(path)
         prov.update({"schema": check.PROVENANCE_SCHEMA, "set": "t", "hostClass": host_class,
-                     "package": {"name": f"plugin-db-qualification-{host_class}-t"}})
+                     "package": {"name": f"plugin-qualification-db-{host_class}-t"}})
         with open(os.path.join(path, "provenance.json"), "w", encoding="utf-8") as f:
             json.dump(prov, f)
         return path
@@ -320,7 +320,7 @@ class OneCellSets(unittest.TestCase):
         self.set = os.path.join(self.tmp.name, "x86-64", "t-48000-512")
         os.makedirs(self.set)
         self.prov = {"schema": check.PROVENANCE_SCHEMA, "set": "t-48000-512", "hostClass": "x86-64", "grid": "48000/512",
-                     "package": {"name": "plugin-db-qualification-x86-64-t-48000-512"}, "hostProfile": "omx-clap-host"}
+                     "package": {"name": "plugin-qualification-db-x86-64-t-48000-512"}, "hostProfile": "omx-clap-host"}
         self.write("provenance.json", self.prov)
         self.add_record("a", [(48000, 512)])
 
@@ -369,7 +369,7 @@ class OneCellSets(unittest.TestCase):
                 g.write(f.read())
         with open(os.path.join(old, "provenance.json"), "w", encoding="utf-8") as f:
             json.dump({**self.prov, "set": "zynthian-vangelis", "hostClass": "rpi5", "grid": "48000/256,96000/256",
-                       "package": {"name": "plugin-db-qualification-rpi5-zynthian-vangelis"}}, f)
+                       "package": {"name": "plugin-qualification-db-rpi5-zynthian-vangelis"}}, f)
         self.set = old
         self.add_record("e", [(48000, 256), (96000, 256)])
         self.assertTrue(any("e.default.qualification.json: multi-cell record: one set per cell since" in p for p in self.problems()))

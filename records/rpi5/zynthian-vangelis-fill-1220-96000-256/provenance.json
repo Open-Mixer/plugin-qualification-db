@@ -1,0 +1,45 @@
+{
+  "image": "ZynthianOS Debian GNU/Linux 13 (trixie) with the Open-Mixer zynthian forks on branch plugin-hostd (sources)",
+  "hostProfile": "omx-clap-host",
+  "realtime": "plugin-qualify --isolate beside the device's own jack2 (SCHED_FIFO 70 on the RME Babyface Pro hw:Pro73107815, 48000/256), Zynthian's engines stopped",
+  "settings": {
+    "note": "one run per bundle or CLAP file the rpi5 records did not cover on 2026-12-20 (tools/rpi5/coverage-gap.py), LV2_PATH and CLAP_PATH from plugin-hostd --search-path; no memory run, so the Pi profiles' verdicts read hosting.memory.unmeasured"
+  },
+  "board": "Raspberry Pi 5 Model B Rev 1.0",
+  "kernel": "6.18.50+rpt-rpi-2712",
+  "measured": "2026-12-20",
+  "sources": {
+    "zynthian-ui": "b2ec164c116c70ba4ecabf3cc3a12db37a211558",
+    "zynthian-sys": "655f3eb312b1b0bd676dc6c0e9c2d13f518fc02e",
+    "zynthian-webconf": "3e36d2c751733370b282d52cb005c1d7c9caae16",
+    "zyncoder": "ac366d1063ffb3c5cee9d0b27b32cd28ce358be0",
+    "zynthian-data": "814a88a8f32b865583f8ecece2bf07f70cfaeda7"
+  },
+  "packages": {
+    "jackd2": "1.9.22~dfsg-4+omx1",
+    "libomx-clap1": "0.38.2",
+    "libomx-clap-dev": "0.38.2",
+    "libomx-clap-lv2-dev": "0.38.2",
+    "libomx-contract-dev": "0.27.0",
+    "libomx-domain0": "0.27.0",
+    "libomx-domain-dev": "0.27.0",
+    "libomx-panel-render1": "0.18.0",
+    "libomx-panel-render-dev": "0.18.0",
+    "libomx-panel-store0": "0.18.0",
+    "omx-clap-host": "0.38.2",
+    "plugin-hostd": "0.25.0",
+    "plugin-qualification-db": "0.1.14",
+    "plugin-qualify": "0.25.0"
+  },
+  "grid": "96000/256",
+  "schema": "plugin-qualify.distributed-provenance/1",
+  "set": "zynthian-vangelis-fill-1220-96000-256",
+  "hostClass": "rpi5",
+  "package": {
+    "name": "plugin-qualification-db-rpi5-zynthian-vangelis-fill-1220-96000-256",
+    "version": "0.2.2"
+  },
+  "date": "2026-12-21",
+  "tier": "hardware",
+  "tierNote": "measured on the machine's own audio interface; the verdicts hold, the figures describe that interface and are not compared with the reference tier"
+}

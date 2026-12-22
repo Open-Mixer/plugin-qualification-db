@@ -14,7 +14,7 @@
     "note": "measured with host_class x86_64 in the settings file; the class is a directory name only and no record holds it, so the set is published as x86-64, a name the Debian and RPM package names both accept"
   },
   "sources": {
-    "plugin-db-qualification tools/fedora44 (Job), records branch records/fedora44/20261109-c96000-512": "4d17e9650beea9221e9a9daf212279e56dcc0721"
+    "plugin-qualification-db tools/fedora44 (Job), records branch records/fedora44/20261109-c96000-512": "4d17e9650beea9221e9a9daf212279e56dcc0721"
   },
   "repositories": {
     "openmixer": "https://www.openmixer.org/rpm/fedora/44/",
@@ -186,7 +186,7 @@
   "set": "fedora44-96000-512",
   "hostClass": "x86-64",
   "package": {
-    "name": "plugin-db-qualification-x86-64-fedora44-96000-512",
+    "name": "plugin-qualification-db-x86-64-fedora44-96000-512",
     "version": "2026110901"
   },
   "date": "2026-11-09",

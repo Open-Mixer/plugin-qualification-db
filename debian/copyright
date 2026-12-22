@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Upstream-Name: plugin-db-qualification
+Upstream-Name: plugin-qualification-db
 Upstream-Contact: Pau Aliagas <linuxnow@gmail.com>
-Source: https://github.com/Open-Mixer/plugin-db-qualification
+Source: https://github.com/Open-Mixer/plugin-qualification-db
 
 Files: *
 Copyright: 2026 Pau Aliagas <linuxnow@gmail.com>

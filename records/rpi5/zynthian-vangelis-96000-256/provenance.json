@@ -5,7 +5,7 @@
   "hostProfile": "omx-clap-host",
   "grid": "96000/256",
   "sources": {
-    "plugin-db-qualification records branch records/rpi5/20261109": "a577db4f81d0306261b1b33a1d68800e2c1187fb"
+    "plugin-qualification-db records branch records/rpi5/20261109": "a577db4f81d0306261b1b33a1d68800e2c1187fb"
   },
   "packages": {
     "plugin-hostd": "0.19.1"
@@ -14,7 +14,7 @@
   "set": "zynthian-vangelis-96000-256",
   "hostClass": "rpi5",
   "package": {
-    "name": "plugin-db-qualification-rpi5-zynthian-vangelis-96000-256",
+    "name": "plugin-qualification-db-rpi5-zynthian-vangelis-96000-256",
     "version": "2026111901"
   },
   "date": "2026-11-20",

@@ -1,18 +1,22 @@
-Source: plugin-db-qualification
+Source: plugin-qualification-db
 Section: sound
 Priority: optional
 Maintainer: Pau Aliagas <linuxnow@gmail.com>
 Build-Depends: debhelper-compat (= 13), python3:native, python3-jsonschema:native, pkgconf, libsqlite3-dev (>= 3.37.0),
- libomx-domain-dev, plugin-hostd-contract, plugin-hostd-protocol-contract,
- plugin-db-contract, omx-clap-contract, plugin-db-dev, libssl-dev
+ libomx-contract-domain-dev, libomx-contract-dev, plugin-qualification-contract, plugin-hostd-contract, plugin-hostd-protocol-contract,
+ plugin-db-contract, omx-clap-contract, plugin-db-dev, plugin-hostd-dev, libssl-dev
 Standards-Version: 4.6.2
-Homepage: https://github.com/Open-Mixer/plugin-db-qualification
+Homepage: https://github.com/Open-Mixer/plugin-qualification-db
 Rules-Requires-Root: no
 
-Package: plugin-qualification-records
+Package: plugin-qualification-db-base
 Architecture: amd64 arm64
 Depends: ${misc:Depends}
-Recommends: plugin-qualify
+Recommends: plugin-qualification
+# the upgrade path from plugin-qualification-records (omx-contract docs/naming.md, rule 6): the bound is above every
+# version records ever had (0.1.x and the date versions up to 2026111001), which sort above this package's own
+Replaces: plugin-qualification-records (<< 2026111002~)
+Breaks: plugin-qualification-records (<< 2026111002~)
 Description: plugin-db qualification layer: records of OpenMixer plugin sets
  The qualification layer of the plugin database: the plugin-qualify records
  of the plugin sets measured on a reference machine of a host class.
@@ -38,10 +42,10 @@ Package: libplugin-qualification-db0
 Section: libs
 Architecture: any
 Multi-Arch: same
-Depends: ${shlibs:Depends}, ${misc:Depends}, libsqlite3-0 (>= 3.37.0)
+Depends: ${shlibs:Depends}, ${misc:Depends}, libsqlite3-0 (>= 3.37.0), plugin-qualification-contract
 Description: reader of the OpenMixer qualification store
  The C library that reads the qualification store: the base database of
- plugin-qualification-records and a user layer, merged by whole record, with
+ plugin-qualification-db-base and a user layer, merged by whole record, with
  every word column checked against the contract domains that own its words.
  It reads figures at start-up, never in a real-time path.
 
@@ -50,10 +54,11 @@ Section: libdevel
 Architecture: any
 Multi-Arch: same
 Depends: libplugin-qualification-db0 (= ${binary:Version}), plugin-qualification-db-schema (= ${source:Version}),
- libsqlite3-dev (>= 3.37.0), libomx-domain-dev, ${misc:Depends}
+ libsqlite3-dev (>= 3.37.0), libomx-contract-domain-dev, plugin-hostd-dev, ${misc:Depends}
 Description: reader of the OpenMixer qualification store, development files
- The header, the shared library link and plugin-qualification-db.pc, whose
- variable schema names the DDL of plugin-qualification-db-schema.
+ The shared library link and plugin-qualification-db.pc, whose variable
+ schema names the DDL of plugin-qualification-db-schema. The header the
+ library implements, <plugin-hostd/pqdb.h>, is plugin-hostd-dev's.
 
 Package: plugin-qualification-db
 Section: sound

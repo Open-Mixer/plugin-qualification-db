@@ -215,10 +215,15 @@ class Writer:
 
     def _put(self, path, cls, name, files, docs):
         """The set's records into the base through the command, in their order: one run, one transaction. Its refusal is
-        this tool's, by the same name (the command names the record by its file)."""
+        this tool's, by the same name (the command names the record by its file).
+
+        PRE: path, cls and name are non-empty strings; files and docs are lists of the same length (checked).
+        POST: none (the records are in the base when it returns; a refusal of the command is raised by its name)."""
+        assert all(isinstance(x, str) and x for x in (path, cls, name)) and len(files) == len(docs), (path, cls, name)
         try:
-            r = subprocess.run([self.command, "put", "--base", path, "--set", f"{cls}/{name}",
-                                "--contract-dir", self.contract_dir, *files],
+            # the base holds the prequalifier's sets: full runs, ahead of time, on a machine under no load (section 3.11)
+            r = subprocess.run([self.command, "put", "--base", path, "--set", f"{cls}/{name}", "--depth", "full",
+                                "--under-load", "0", "--contract-dir", self.contract_dir, *files],
                                input="\n".join(docs), capture_output=True, text=True)
         except OSError as e:
             raise Refusal("command-absent", f"{self.command}: {e}") from e

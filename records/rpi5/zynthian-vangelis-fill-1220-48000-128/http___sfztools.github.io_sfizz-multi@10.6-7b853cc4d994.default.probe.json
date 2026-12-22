@@ -1,0 +1,712 @@
+{
+  "format": "plugin-hostd.probe-output",
+  "formatVersion": "2.1",
+  "run": {
+    "id": "20261220T115821Z-1a485-0c2a9884",
+    "startedAt": "2026-12-20T11:58:21+00:00",
+    "elapsedMs": 18264,
+    "complete": true,
+    "outcome": "probe.ok",
+    "reason": "on-request",
+    "protocol": {
+      "name": "plugin-hostd.probe-protocol",
+      "version": 1
+    },
+    "tools": {
+      "runner": "plugin-hostd-probe 0.25.0",
+      "child": "lv2_measure",
+      "interposer": "rt_interpose.so"
+    },
+    "via": "runner",
+    "request": {
+      "rates": [
+        48000
+      ],
+      "quantum": 128
+    },
+    "realtime": {
+      "class": "fifo",
+      "priority": 99,
+      "requested": 99,
+      "grantedBy": "cap",
+      "capabilityBound": true,
+      "observed": {
+        "policy": "fifo",
+        "priority": 99
+      }
+    },
+    "memoryLock": {
+      "locked": false,
+      "limitBytes": 8388608,
+      "reason": "RLIMIT_MEMLOCK is 8388608 bytes, below the memory limit of 2122874880: a lock would fail the plugin's own allocations first"
+    },
+    "parts": [
+      {
+        "id": "20261220T115821Z-1a485-0c2a9884",
+        "outcome": "probe.ok",
+        "rates": [
+          48000
+        ],
+        "quantum": 128,
+        "elapsedMs": 5622
+      },
+      {
+        "id": "20261220T115827Z-1a562-87e924ed",
+        "outcome": "probe.ok",
+        "rates": [
+          48000
+        ],
+        "quantum": 256,
+        "elapsedMs": 6312
+      },
+      {
+        "id": "20261220T115833Z-1a63f-9b1340ff",
+        "outcome": "probe.ok",
+        "rates": [
+          96000
+        ],
+        "quantum": 256,
+        "elapsedMs": 6330
+      }
+    ]
+  },
+  "plugin": {
+    "format": "lv2",
+    "id": "http://sfztools.github.io/sfizz-multi",
+    "version": "10.6"
+  },
+  "binary": {
+    "path": "Contents/Binary/sfizz.so",
+    "sha256": "7b853cc4d9949294f5aa5a2c5fa0965e68dbfc52a34438d0f74df5c6733b2ccc",
+    "files": [
+      {
+        "path": "Contents/Binary/sfizz.so",
+        "sha256": "7b853cc4d9949294f5aa5a2c5fa0965e68dbfc52a34438d0f74df5c6733b2ccc"
+      },
+      {
+        "path": "controllers.ttl",
+        "sha256": "d4fbd7e03ffc0e10eaf0f546ac97c98b740570281d883e968d5ba233f3e3e637"
+      },
+      {
+        "path": "manifest.ttl",
+        "sha256": "7f48da6551f9627018d2df8bc75a547e3996a59934f80eaea273db42b90f3d8b"
+      },
+      {
+        "path": "sfizz.ttl",
+        "sha256": "2634b31d8f9046772fd885bc859542fee0f73ae46f60ac821e81e1f3da133604"
+      }
+    ],
+    "layout": {
+      "scheme": "omx-layout/1",
+      "sha256": "3d7c9ee9b95e7d948b95d251f56abb6c387fc619b995d142b2cfc3022250059c"
+    }
+  },
+  "machine": {
+    "class": {
+      "arch": "aarch64",
+      "family": "arm",
+      "coreBand": "3-4",
+      "clockBand": "1.5-2.5GHz",
+      "preemptRt": false,
+      "cstatesLimited": false
+    },
+    "profile": {
+      "governor": "performance",
+      "turbo": false,
+      "smt": false,
+      "preempt": "PREEMPT",
+      "cpuidle": [],
+      "meetsProtocol": false,
+      "unmet": [
+        "probe.profile.not-pinned"
+      ]
+    },
+    "pinnedCpus": "0-3"
+  },
+  "offer": {
+    "id": "default",
+    "realtime": "fifo"
+  },
+  "limits": {
+    "set": "default",
+    "applied": [
+      {
+        "limit": "wall-clock",
+        "value": 240,
+        "unit": "s",
+        "by": "supervisor"
+      },
+      {
+        "limit": "cpu-time",
+        "value": 540,
+        "unit": "s",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory",
+        "value": 2122874880,
+        "unit": "bytes",
+        "by": "cgroup"
+      },
+      {
+        "limit": "files",
+        "value": 256,
+        "unit": "count",
+        "by": "rlimit"
+      },
+      {
+        "limit": "file-size",
+        "value": 67108864,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "core-dump",
+        "value": 0,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-priority",
+        "value": 0,
+        "by": "rlimit"
+      },
+      {
+        "limit": "rt-time",
+        "value": 240000000,
+        "unit": "us",
+        "by": "rlimit"
+      },
+      {
+        "limit": "memory-lock",
+        "value": 8388608,
+        "unit": "bytes",
+        "by": "rlimit"
+      },
+      {
+        "limit": "no-new-privs",
+        "by": "prctl"
+      }
+    ],
+    "unavailable": [
+      {
+        "limit": "tasks",
+        "code": "probe.limit.not-implemented"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 331,
+      "exitStatus": 0
+    },
+    {
+      "step": "instantiate",
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "rt-safety",
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "latency",
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "cost",
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "state-restore",
+      "outcome": "probe.not-attempted",
+      "elapsedMs": 0,
+      "detail": "the child's line carries no state check"
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.ok",
+      "elapsedMs": 5291,
+      "exitStatus": 0
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 309,
+      "exitStatus": 0
+    },
+    {
+      "step": "instantiate",
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "rt-safety",
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "latency",
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "cost",
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "state-restore",
+      "outcome": "probe.not-attempted",
+      "elapsedMs": 0,
+      "detail": "the child's line carries no state check"
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.ok",
+      "elapsedMs": 6003,
+      "exitStatus": 0
+    },
+    {
+      "step": "hash",
+      "outcome": "probe.ok",
+      "elapsedMs": 305,
+      "exitStatus": 0
+    },
+    {
+      "step": "instantiate",
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "rt-safety",
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0,
+      "detail": "read from the child's line"
+    },
+    {
+      "step": "latency",
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "cost",
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "elapsedMs": 0
+    },
+    {
+      "step": "state-restore",
+      "outcome": "probe.not-attempted",
+      "elapsedMs": 0,
+      "detail": "the child's line carries no state check"
+    },
+    {
+      "step": "lifecycle",
+      "outcome": "probe.ok",
+      "elapsedMs": 6025,
+      "exitStatus": 0
+    }
+  ],
+  "grid": [
+    {
+      "rate": 48000,
+      "quantum": 128,
+      "outcome": "probe.ok",
+      "latency": {
+        "declaredFrames": 0,
+        "measuredFrames": 1,
+        "method": "note-onset",
+        "heard": true
+      },
+      "cost": {
+        "unit": "nsPerSample",
+        "median": 375.07,
+        "percentile": {
+          "p": 95,
+          "value": 1116.35
+        },
+        "min": 349.68,
+        "max": 1407.7,
+        "blocks": 512,
+        "warmupBlocks": 64,
+        "voices": {
+          "held": 16,
+          "basis": "probe"
+        },
+        "voiceCurve": [
+          {
+            "held": 1,
+            "median": 145.977,
+            "percentile": {
+              "p": 95,
+              "value": 187.852
+            }
+          },
+          {
+            "held": 8,
+            "median": 846.203,
+            "percentile": {
+              "p": 95,
+              "value": 1212.32
+            }
+          },
+          {
+            "held": 16,
+            "median": 1650.39,
+            "percentile": {
+              "p": 95,
+              "value": 2486.97
+            }
+          },
+          {
+            "held": 32,
+            "median": 2441.84,
+            "percentile": {
+              "p": 95,
+              "value": 4205.56
+            }
+          },
+          {
+            "held": 48,
+            "median": 2830.3,
+            "percentile": {
+              "p": 95,
+              "value": 5630.52
+            }
+          },
+          {
+            "held": 64,
+            "median": 3222.22,
+            "percentile": {
+              "p": 95,
+              "value": 6434.33
+            }
+          }
+        ]
+      },
+      "memory": {
+        "afterInstantiateKb": 8752,
+        "afterActivateKb": 8752,
+        "atRestKb": 8752,
+        "notesHeldKb": 8752,
+        "secondInstanceKb": 1232,
+        "basis": "probe"
+      },
+      "rtSafety": {
+        "interposer": true,
+        "swept": true,
+        "sweepApplicable": true,
+        "blocks": 512,
+        "allocations": 1280,
+        "locks": 255,
+        "syscalls": 0,
+        "ownThreads": 4,
+        "otherThreads": {
+          "allocations": 0,
+          "locks": 0,
+          "syscalls": 0
+        },
+        "events": [
+          "malloc ? ?",
+          "free ? ?"
+        ]
+      },
+      "noteSweep": {
+        "applicable": true,
+        "dialect": "midi",
+        "allocations": 0,
+        "locks": 0,
+        "syscalls": 0
+      }
+    },
+    {
+      "rate": 48000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "latency": {
+        "declaredFrames": 0,
+        "measuredFrames": 1,
+        "method": "note-onset",
+        "heard": true
+      },
+      "cost": {
+        "unit": "nsPerSample",
+        "median": 202.582,
+        "percentile": {
+          "p": 95,
+          "value": 818.477
+        },
+        "min": 188.078,
+        "max": 907.262,
+        "blocks": 512,
+        "warmupBlocks": 64,
+        "voices": {
+          "held": 16,
+          "basis": "probe"
+        },
+        "voiceCurve": [
+          {
+            "held": 1,
+            "median": 122.758,
+            "percentile": {
+              "p": 95,
+              "value": 153.5
+            }
+          },
+          {
+            "held": 8,
+            "median": 744.141,
+            "percentile": {
+              "p": 95,
+              "value": 1009.17
+            }
+          },
+          {
+            "held": 16,
+            "median": 1461.48,
+            "percentile": {
+              "p": 95,
+              "value": 2044.42
+            }
+          },
+          {
+            "held": 32,
+            "median": 2167.64,
+            "percentile": {
+              "p": 95,
+              "value": 3403.41
+            }
+          },
+          {
+            "held": 48,
+            "median": 2518.66,
+            "percentile": {
+              "p": 95,
+              "value": 4425.88
+            }
+          },
+          {
+            "held": 64,
+            "median": 2872.43,
+            "percentile": {
+              "p": 95,
+              "value": 4834.92
+            }
+          }
+        ]
+      },
+      "memory": {
+        "afterInstantiateKb": 8752,
+        "afterActivateKb": 9504,
+        "atRestKb": 9504,
+        "notesHeldKb": 9504,
+        "secondInstanceKb": 1952,
+        "basis": "probe"
+      },
+      "rtSafety": {
+        "interposer": true,
+        "swept": true,
+        "sweepApplicable": true,
+        "blocks": 512,
+        "allocations": 1280,
+        "locks": 255,
+        "syscalls": 0,
+        "ownThreads": 4,
+        "otherThreads": {
+          "allocations": 0,
+          "locks": 0,
+          "syscalls": 0
+        },
+        "events": [
+          "malloc ? ?",
+          "free ? ?"
+        ]
+      },
+      "noteSweep": {
+        "applicable": true,
+        "dialect": "midi",
+        "allocations": 0,
+        "locks": 0,
+        "syscalls": 0
+      }
+    },
+    {
+      "rate": 96000,
+      "quantum": 256,
+      "outcome": "probe.ok",
+      "latency": {
+        "declaredFrames": 0,
+        "measuredFrames": 1,
+        "method": "note-onset",
+        "heard": true
+      },
+      "cost": {
+        "unit": "nsPerSample",
+        "median": 205.514,
+        "percentile": {
+          "p": 95,
+          "value": 727.651
+        },
+        "min": 187.426,
+        "max": 929.832,
+        "blocks": 512,
+        "warmupBlocks": 64,
+        "voices": {
+          "held": 16,
+          "basis": "probe"
+        },
+        "voiceCurve": [
+          {
+            "held": 1,
+            "median": 122.684,
+            "percentile": {
+              "p": 95,
+              "value": 153.283
+            }
+          },
+          {
+            "held": 8,
+            "median": 744.068,
+            "percentile": {
+              "p": 95,
+              "value": 1006.46
+            }
+          },
+          {
+            "held": 16,
+            "median": 1461.62,
+            "percentile": {
+              "p": 95,
+              "value": 2034.88
+            }
+          },
+          {
+            "held": 32,
+            "median": 2398.47,
+            "percentile": {
+              "p": 95,
+              "value": 3631.23
+            }
+          },
+          {
+            "held": 48,
+            "median": 2515.59,
+            "percentile": {
+              "p": 95,
+              "value": 4379.52
+            }
+          },
+          {
+            "held": 64,
+            "median": 2869.61,
+            "percentile": {
+              "p": 95,
+              "value": 4771.35
+            }
+          }
+        ]
+      },
+      "memory": {
+        "afterInstantiateKb": 8736,
+        "afterActivateKb": 9488,
+        "atRestKb": 9488,
+        "notesHeldKb": 9488,
+        "secondInstanceKb": 1952,
+        "basis": "probe"
+      },
+      "rtSafety": {
+        "interposer": true,
+        "swept": true,
+        "sweepApplicable": true,
+        "blocks": 512,
+        "allocations": 1280,
+        "locks": 255,
+        "syscalls": 0,
+        "ownThreads": 4,
+        "otherThreads": {
+          "allocations": 0,
+          "locks": 0,
+          "syscalls": 0
+        },
+        "events": [
+          "malloc ? ?",
+          "free ? ?"
+        ]
+      },
+      "noteSweep": {
+        "applicable": true,
+        "dialect": "midi",
+        "allocations": 0,
+        "locks": 0,
+        "syscalls": 0
+      }
+    }
+  ],
+  "behaviour": {
+    "lifecycle": {
+      "cycles": 30,
+      "instantiated": 30,
+      "failed": 0
+    },
+    "threads": {
+      "before": 1,
+      "afterFirstInstantiate": 5,
+      "afterAllFreed": 1
+    },
+    "features": {
+      "required": [
+        "http://lv2plug.in/ns/ext/worker#schedule",
+        "http://lv2plug.in/ns/ext/urid#map",
+        "http://lv2plug.in/ns/ext/buf-size#boundedBlockLength"
+      ]
+    }
+  },
+  "logs": [
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-mynUMa/child.stderr.log",
+      "sha256": "c45c176b59ffc04e0da38ba0f396f6dc79044794a6813efd2a4062ce99507649",
+      "bytes": 1843
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-0vYzlr/child.stderr.log",
+      "sha256": "c45c176b59ffc04e0da38ba0f396f6dc79044794a6813efd2a4062ce99507649",
+      "bytes": 1843
+    },
+    {
+      "name": "stderr",
+      "path": "/tmp/plugin-qualify-probe-UMsVeA/child.stderr.log",
+      "sha256": "c45c176b59ffc04e0da38ba0f396f6dc79044794a6813efd2a4062ce99507649",
+      "bytes": 1843
+    }
+  ]
+}

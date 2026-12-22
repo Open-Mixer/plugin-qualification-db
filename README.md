@@ -1,9 +1,9 @@
-# plugin-db-qualification
+# plugin-qualification-db
 
 The qualification layer of plugin-db. It holds what plugin-qualify measured about plugins, as a SQLite store, and the
 tools that read and write it.
 
-[plugin-qualify](https://github.com/Open-Mixer/plugin-qualify) measures every LV2 and CLAP plugin of a machine before
+[plugin-qualify](https://github.com/Open-Mixer/plugin-qualification) measures every LV2 and CLAP plugin of a machine before
 the machine hosts it. That takes hours on a small board. A machine of the same class with the same plugin files does
 not need to measure again. This repository ships the records of the qualification runs, so `plugin-qualify-sync` can
 take a plugin from them and measure only what they do not hold.
@@ -16,7 +16,7 @@ These binary packages come from this source. The names are the Debian ones; the 
 
 | package | what it ships |
 | --- | --- |
-| `plugin-qualification-records` | The base layer: `/usr/share/omx/qualification/qualification.sqlite`. It is built from `records/` when the package is built, one per architecture. It also installs the records as files, until the consumers have switched to the store. |
+| `plugin-qualification-db-base` | The base layer: `/usr/share/omx/qualification/qualification.sqlite`. It is built from `records/` when the package is built, one per architecture. It also installs the records as files, until the consumers have switched to the store. |
 | `libplugin-qualification-db0` | The library, `libplugin-qualification-db.so.0`. It reads the base layer and a user layer and merges them, and it is the store's writer: `pqdb_put`, `pqdb_put_no_figures`, `pqdb_delete`. |
 | `libplugin-qualification-db-dev` (RPM: `-devel`) | The header, the `.so` link and `plugin-qualification-db.pc`. The `.pc` variable `schema` names the DDL. |
 | `plugin-qualification-db` | The command. `plugin-qualification-db query --json` prints results; `check` opens both layers and the words they hold; `put`, `delete` and `no-figures` write the user layer and the system layer. |
@@ -87,12 +87,12 @@ as every other domain: the writer refuses a hosting word the domain does not hol
 version. The reader checks the hosting columns against it as every other column (the spec's hosting exception has ended).
 
 The contract directory is the one omx-contract installs. The writer takes `--contract-dir`, then `OMX_CONTRACT_PATH`,
-then the `contractdir` of `libomx-domain.pc`.
+then the `contractdir` of `omx-contract-domain.pc`.
 
 ## Writing the user layer
 
 ```
-plugin-qualification-db put --scope user --offer default --host-class x86-64 < record.json
+plugin-qualification-db put --scope user --offer default --host-class x86-64 --depth full --under-load 0 < record.json
 plugin-qualification-db delete --scope user --sha256 <hash> --format clap --uri <id> --offer default --host-class x86-64
 plugin-qualification-db no-figures --scope user --format clap --uri <id> --host omx-clap-host --reason probe.crashed \
     --file <path>=<sha256>
@@ -110,7 +110,7 @@ spec: `path-absolute`, `binary-not-in-files`, `key-not-the-binary`, `files-unord
 ## Building
 
 The reader is built with `make` and tested with `make check`. It needs a C compiler, `sqlite3` 3.37.0 or later (the first with
-`STRICT` tables) and `libomx-domain` from omx-contract, found by `pkg-config`. `make install DESTDIR=... PREFIX=/usr`
+`STRICT` tables) and `omx-contract-domain` from omx-contract, found by `pkg-config`. `make install DESTDIR=... PREFIX=/usr`
 installs the library, the command, the header, the `.pc`, the DDL and the writer.
 
 The base is built by `tools/records-db.py --records records --out qualification.sqlite --contract-dir <dir>
@@ -177,6 +177,21 @@ tools/build-package.sh --from-run <run> --provenance provenance.json \
 Every `b<rate>-<quantum>/qualification` of the run becomes the set `<set>-<rate>-<quantum>`. `provenance.json` holds what
 the tool cannot know: the image, the board, the package versions. A record file and a probe file are never edited; they
 are the bytes the device wrote.
+
+### The store form (rpi5)
+
+A `plugin-qualify --out` record is not the record the base loads under user_version 7 (issue #17): it has no `run`, no
+`notMeasured` when nothing was left out, `"package": null` for a binary no package owns, and `package` and
+`resourceHints`, which the store holds no column for yet. The rpi5 path writes the store form:
+`tools/rpi5/package-cells.sh <grid> <version> <release> <set>-multi` packages the device's grid (the run's own
+`meta/provenance.json`, when it wrote one, laid over the template), `tools/rpi5/split-cells.py convert` writes one set a
+cell in the store form (`tools/store_form.py`: `run` and `notMeasured` as plugin-qualify's storedForm and judge derive
+them, no null `package`, `package` and `resourceHints` moved as the device wrote them into `<name>.pending.json` beside
+the record, the provenance's settings cut to its note and the words of `QUALIFICATION_SYNC_SETTINGS`, each dropped key
+printed), and `tools/set-tier.py hardware` names the tier. `split-cells.py verify` proves that every field the device
+wrote is in the record or its side file, unchanged. The probe outputs stay the device's bytes. `tools/sets.py import`
+still copies a `--out` directory as it is, so a set it imports does not load into the base until it writes the store
+form too.
 
 ## License
 

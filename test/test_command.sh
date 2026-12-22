@@ -136,13 +136,13 @@ for args in "" "frobnicate" "query --json --no-such-flag" "query --json --rate a
 done
 
 # ---- test 22: the widened shape ----
-keys='layer sha256 format uri offer host_class set pkg_format pkg_name pkg_version pkg_release pkg_distro pkg_arch binary_path layout_scheme layout_sha256 tested_version unpinnable files rate quantum outcome cost_median_ns cost_p_ns cost_p has_cost latency_frames has_latency mem_first_kb mem_per_instance_kb has_memory verdicts'
+keys='layer sha256 format uri offer host_class set pkg_format pkg_name pkg_version pkg_release pkg_distro pkg_arch binary_path layout_scheme layout_sha256 tested_version unpinnable depth under_load files rate quantum outcome cost_median_ns cost_p_ns cost_p has_cost latency_frames has_latency mem_first_kb mem_per_instance_kb has_memory verdicts'
 "$cmd" query --json --layer base --base "$fx/base.sqlite" --user "$fx/user.sqlite" --contract-dir "$good" > "$fx/command-base.out" 2>&1
 python3 -I - "$fx/command-query.out" "$keys" "$fx/command-base.out" <<'PY' || fail=1
 import json, sys
 bad = 0
 want = sys.argv[2].split()
-seen = set()
+seen, marks = set(), set()
 # the merged answer hides the base record that has a layout (a user record shadows it): the base's own shows the variety
 for n, l in enumerate([l for l in open(sys.argv[1]).read().splitlines() if l] + [l for l in open(sys.argv[3]).read().splitlines() if l]):
     o = json.loads(l)
@@ -151,7 +151,11 @@ for n, l in enumerate([l for l in open(sys.argv[1]).read().splitlines() if l] + 
     if o["unpinnable"] not in (0, 1): print("  FAIL: unpinnable %r" % o["unpinnable"]); bad = 1
     for k in ("binary_path",):
         if not isinstance(o[k], str): print("  FAIL: %s is %r" % (k, o[k])); bad = 1
+    if o["depth"] not in ("quick", "full") or o["under_load"] not in (0, 1): print("  FAIL: marks %r %r" % (o["depth"], o["under_load"])); bad = 1
     seen.add((o["layout_scheme"] is None, o["unpinnable"], o["tested_version"] is None))
+    marks.add((o["depth"], o["under_load"]))
+if marks != {("full", 0), ("quick", 1)}:
+    print("  FAIL: the fixtures show no variety of the marks: %s" % sorted(marks)); bad = 1
 if len(seen) < 3:
     print("  FAIL: the fixtures show no variety of layout, unpinnable and tested_version: %s" % sorted(seen)); bad = 1
 sys.exit(bad)

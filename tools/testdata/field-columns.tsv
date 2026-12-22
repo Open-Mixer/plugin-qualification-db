@@ -39,6 +39,14 @@ run.steps[].pool.tasksOnHelpers	run_step.pool_tasks_on_helpers
 tool.runner	record.tool_runner
 tool.child	record.tool_child
 tool.interposer	record.tool_interposer
+crash.step	record.crash_step
+crash.rate	record.crash_rate
+crash.fromRate	record.crash_from_rate
+crash.quantum	record.crash_quantum
+crash.signal	record.crash_signal
+crash.reproducer	record.crash_reproducer
+crash.log.file	record.crash_log_file
+crash.log.sha256	record.crash_log_sha256
 probe.file	record.probe_file
 probe.sha256	record.probe_sha256
 probe.bytes	record.probe_bytes

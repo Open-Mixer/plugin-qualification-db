@@ -5,15 +5,13 @@
 tools/qualification_db.py into the user or the system layer file, the command plugin-qualification-db-write, and every
 refusal by its exact name.
 
-    PDQ_SIBLINGS=<dir of the clones> python3 -m unittest tools/test_qualification_db_write.py
+    python3 -m unittest tools/test_qualification_db_write.py
 
-The words come from the owners' contract documents. The test assembles a contract directory from the sibling clones
-(TEST ONLY, the writer reads no variable for it): PDQ_SIBLINGS names the directory that holds the clones
-(plugin-hostd, plugin-hostd-protocol, plugin-db, omx-clap-core); each domain is read from `contract.d/<domain>/` at PDQ_REF
-(default origin/main); the hosting words come from the data/ of omx-clap-core at the same ref, laid out as its
-`make install-contract` lays them out (<contractdir>/3/<package>/ and its MANIFEST.json, <package> the name that tree
-installs under: omx-clap since 0.34.0); tools/sibling_contract.py assembles it. Without PDQ_SIBLINGS the tests that need the words are
-skipped, saying so. The fixture records are records of records/, in the section 3.7 form the rewrite of records/ gives
+The words come from the owners' contract documents as their packages install them (TEST ONLY, the writer reads no
+variable for it): tools/installed_contract.py assembles a contract directory from OMX_CONTRACT_PATH, else the installed
+contract directory (plugin-qualification-contract, plugin-hostd-contract, plugin-hostd-protocol-contract, plugin-db-contract,
+omx-clap-contract); a domain not installed skips the tests that need the words, naming its package, and a CI run that
+skips is red. The fixture records are records of records/, in the section 3.7 form the rewrite of records/ gives
 them (a CLAP record's relative binary.path and its hostExtensions).
 """
 import contextlib
@@ -31,10 +29,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import qualification_db as q  # noqa: E402
-from sibling_contract import contract_dir, remove  # noqa: E402
+from installed_contract import contract_dir, remove  # noqa: E402
 
 RECORDS = os.path.join(REPO, "records")
-HEADER = os.path.join(REPO, "include", "plugin-qualification-db", "pqdb.h")
+# the header is plugin-hostd's (<plugin-hostd/pqdb.h>, plugin-hostd#26): the Makefile exports PQDB_H, the installed one otherwise
+HEADER = os.environ.get("PQDB_H", "/usr/include/plugin-hostd/pqdb.h")
 X86 = ("x86-64", "fedora44-48000-512")
 # the rpi5 measurement of 2026-11-06, one set per cell since 2026-11-30 (tools/rpi5/split-cells.py), in the grid order its
 # records held before the split
@@ -138,7 +137,7 @@ class Layer(unittest.TestCase):
 
     def put(self, rec=None, scope="user", offer=None, cls=None, root=None):
         return q.put(rec if rec is not None else self.rec, scope=scope, offer=offer or self.offer, host_class=cls or self.cls,
-                     contract_dir=contract_dir(), root=root or self.root)
+                     depth="full", under_load=0, contract_dir=contract_dir(), root=root or self.root)
 
     def rows(self, sql, *args):
         with contextlib.closing(sqlite3.connect(self.db)) as db:
@@ -384,6 +383,78 @@ class ReasonParamMechanism(Layer):
         self.refused("word-unknown", "'no-such-mechanism'", rec=self.edited(self.with_params("no-such-mechanism")))
 
 
+class CrashRecord(Layer):
+    """Spec section 3.12, test 28: a crash record verifies itself. A record whose probe crashed carries its crash block
+    (the step it died in, its rates and quantum, the signal, the reproducer, the log) and its reason names the step and
+    the signal; the store keeps it and gives it back. A record that cannot be verified is refused by name."""
+
+    CRASH = {"step": "reactivate", "rate": 44100, "fromRate": 192000, "quantum": 512, "signal": "SIGSEGV",
+             "detail": "deactivate, then activate(44100, 512, 512) after 192000 Hz",
+             "reproducer": "plugin-hostd-probe run --rates 192000,44100 --quantum 512 --blocks 512 --wall-s 120 "
+                           "--out repro.probe.json --log repro.stderr.log lib64/clap/lsp-plugins.clap in.lsp-plug.x",
+             "log": {"file": "x.stderr.0123456789ab.log", "sha256": "ab" * 32}}
+
+    def crashed(self, crash=CRASH, outcome="probe.crashed"):
+        def fn(r):
+            r["probe"]["outcome"] = outcome
+            if crash is not None:
+                r["crash"] = copy.deepcopy(crash)
+            r["verdicts"][0].update(measured=True, rating="unsuitable", qualified=False, deciding="probe.crashed")
+            r["verdicts"][0]["reasons"].append(
+                {"dimension": "stability", "rating": "unsuitable", "code": "probe.crashed",
+                 "params": {"step": "reactivate", "rate": 44100, "fromRate": 192000, "quantum": 512, "signal": "SIGSEGV"}})
+        return fn
+
+    def test_28_a_crash_record_is_stored_and_read_back_field_for_field(self):
+        rec = self.edited(self.crashed())
+        self.put(rec)
+        self.assertEqual(self.rows("SELECT crash_step, crash_rate, crash_from_rate, crash_quantum, crash_signal, crash_log_file, "
+                                   "crash_log_sha256 FROM record"),
+                         [("reactivate", 44100, 192000, 512, "SIGSEGV", "x.stderr.0123456789ab.log", "ab" * 32)])
+        got = self.export()
+        want = without_sentences(rec)
+        want["crash"].pop("detail")
+        self.assertIsNone(first_difference(want, got))
+        self.assertEqual(got["crash"]["reproducer"], self.CRASH["reproducer"])
+
+    def test_28_a_crash_record_without_its_block_is_refused(self):
+        self.refused("field-absent", "crash", rec=self.edited(self.crashed(crash=None)))
+
+    def test_28_a_crash_record_without_its_reproducer_is_refused(self):
+        crash = {k: v for k, v in self.CRASH.items() if k != "reproducer"}
+        self.refused("field-absent", "crash.reproducer", rec=self.edited(self.crashed(crash=crash)))
+
+    def test_28_a_crash_block_on_a_run_that_did_not_crash_is_refused(self):
+        self.refused("crash-not-crashed", "crash", rec=self.edited(self.crashed(outcome="probe.ok")))
+
+    def test_28_a_record_without_the_versions_that_measured_it_is_refused(self):
+        for tool in ("runner", "child"):
+            with self.subTest(tool=tool):
+                self.refused("field-absent", f"tool.{tool}", rec=self.edited(lambda r: r["tool"].pop(tool)))
+
+    def test_28_a_record_of_the_law_before_a_crash_judged_unknown_is_taken_as_it_is(self):
+        # 823 published records (787 x86-64, 36 rpi5) crashed and were judged unknown, unmeasured; they claim no crash
+        # verdict, and are taken until plugin-qualify's --rejudge writes their block
+        def old(r):
+            r["probe"]["outcome"] = "probe.crashed"
+            r["verdicts"][0].update(measured=False, rating="unknown", qualified=False, deciding="probe.crashed")
+        self.put(self.edited(old))
+        self.assertEqual(self.rows("SELECT crash_step FROM record"), [(None,)])
+
+    def test_28_a_step_or_signal_no_probe_item_holds_is_refused(self):
+        self.refused("word-unknown", "crash.step", rec=self.edited(self.crashed(crash={**self.CRASH, "step": "no-such-step"})))
+
+    def test_28_sabotage_a_writer_that_skips_the_crash_check_takes_a_record_with_no_reproducer(self):
+        crash = {k: v for k, v in self.CRASH.items() if k != "reproducer"}
+        saved = q.check_crash
+        q.check_crash = lambda em, rec: None
+        try:
+            self.put(self.edited(self.crashed(crash=crash)))
+        finally:
+            q.check_crash = saved
+        self.assertEqual(self.rows("SELECT crash_step, crash_reproducer FROM record"), [("reactivate", None)])
+
+
 class FieldAudit(Layer):
     """The seven fields today's records carry that the first writer refused (spec section 3.5): plugin.name, the pool step's
     dspLoadOff/On and xrunsOff/On, and history[] with its unknownKeys and blockedBy; provenance stays refused."""
@@ -619,7 +690,7 @@ class HostingWords(Layer):
         shutil.copytree(contract_dir(), c)
         shutil.rmtree(os.path.join(c, "hosting"))
         with self.assertRaises(q.Refusal) as cm:
-            q.put(self.rec, scope="user", offer=self.offer, host_class=self.cls, contract_dir=c, root=self.root)
+            q.put(self.rec, scope="user", offer=self.offer, host_class=self.cls, depth="full", under_load=0, contract_dir=c, root=self.root)
         self.assertEqual(cm.exception.name, "contract.domain.absent")
         self.assertIn("hosting/hosting.json", str(cm.exception))
         self.assertFalse(os.path.exists(self.db))
@@ -638,7 +709,7 @@ class HostingWords(Layer):
         with open(os.path.join(c, "omx-clap", "MANIFEST.json"), "w") as f:
             json.dump({"package": "omx-clap", "version": "0.35.0", "files": {}}, f)
         with self.assertRaises(q.Refusal) as cm:
-            q.put(self.rec, scope="user", offer=self.offer, host_class=self.cls, contract_dir=c, root=self.root)
+            q.put(self.rec, scope="user", offer=self.offer, host_class=self.cls, depth="full", under_load=0, contract_dir=c, root=self.root)
         self.assertEqual(cm.exception.name, "contract.domain.absent")
         self.assertFalse(os.path.exists(self.db))
 
@@ -666,7 +737,7 @@ class Refusals(Layer):
         self.assertNotEqual(first["path"], rec["binary"]["path"])
         rec["binary"]["sha256"] = first["sha256"]
         with self.assertRaises(q.Refusal) as cm:
-            q.put(rec, scope="user", offer=offer, host_class=cls, contract_dir=contract_dir(), root=self.root)
+            q.put(rec, scope="user", offer=offer, host_class=cls, depth="full", under_load=0, contract_dir=contract_dir(), root=self.root)
         self.assertEqual(cm.exception.name, "key-not-the-binary")
 
     def lv2(self):
@@ -675,7 +746,7 @@ class Refusals(Layer):
 
     def put_lv2(self, rec, offer, cls):
         with self.assertRaises(q.Refusal) as cm:
-            q.put(rec, scope="user", offer=offer, host_class=cls, contract_dir=contract_dir(), root=self.root)
+            q.put(rec, scope="user", offer=offer, host_class=cls, depth="full", under_load=0, contract_dir=contract_dir(), root=self.root)
         self.assertFalse(os.path.exists(self.db))
         return cm.exception
 
@@ -835,21 +906,26 @@ class Migration(unittest.TestCase):
         self.assertEqual(after.pop("cell_voice_point"), 0)
         self.assertEqual(after.pop("no_figures"), 0)        # 3's tables, created empty
         self.assertEqual(after.pop("no_figures_file"), 0)
-        # the four items 2 reads that 1 did not, the three of 3's no_figures word columns and 5's four (memory_run_cell, the three param word columns)
-        self.assertEqual(after.pop("word_check"), before.pop("word_check") + 4 + 3 + 4)
+        # word_check is the installed domains' items of every word column (migrate's POST), not the old layer's plus a
+        # count of the columns each step added: a contract that grows an item (omx-clap-contract 0.42.2) grows it too
+        checker = q.Checker(q.Domains(contract_dir()))
+        self.assertEqual(after.pop("word_check"), len(checker.rows()))
+        before.pop("word_check")
         self.assertEqual(after, before)
         before = self.counts(self.db + ".user_version-1")
         self.assertEqual(self.dump()[0], q.schema_version())
         fresh = os.path.join(self.tmp, "fresh", "qualification.sqlite")
         rec = self.records[0]
-        q.put(rec["record"], scope="user", offer=rec["offer"], host_class=rec["hostClass"], contract_dir=contract_dir(),
+        q.put(rec["record"], scope="user", offer=rec["offer"], host_class=rec["hostClass"], depth="full", under_load=0, contract_dir=contract_dir(),
               root=os.path.dirname(fresh))
         self.assertEqual(self.ddl(self.db), self.ddl(fresh), "the migrated layer's DDL is not that of a new layer")
         with contextlib.closing(sqlite3.connect(self.db)) as db:
             ex = q.Exporter(db)
             for i, r in enumerate(self.records, 1):
                 self.assertIsNone(first_difference(without_sentences(r["record"]), ex.export_record(i)), r["file"])
-            self.assertEqual([tuple(r) for r in db.execute("SELECT DISTINCT version FROM store_domain")], [("0.1.0",)])
+            # the installed domains' versions (migrate's POST), not a version pinned when the test was written
+            self.assertEqual(sorted(tuple(r) for r in db.execute("SELECT domain, version FROM store_domain")),
+                             sorted(checker.domains.version.items()))
             self.assertEqual(tuple(db.execute("SELECT count(*) FROM cell WHERE (rt_events IS NULL) <> (rt_allocations IS NULL)").fetchone()), (0,))
         self.assertEqual(self.dump(self.db + ".user_version-1"), self.dump_of(self.v1), "the backup is not the layer at 1")
 
@@ -861,7 +937,7 @@ class Migration(unittest.TestCase):
         rec["measurements"]["grid"][0]["cost"]["voiceCurve"] = [
             {"held": 1, "median": 11.5752, "percentile": {"p": 95, "value": 11.7705}},
             {"held": 16, "median": 11.8682, "percentile": {"p": 95, "value": 12.3027}}]
-        q.put(rec, scope="user", offer=r["offer"], host_class=r["hostClass"], contract_dir=contract_dir(), root=self.root)
+        q.put(rec, scope="user", offer=r["offer"], host_class=r["hostClass"], depth="full", under_load=0, contract_dir=contract_dir(), root=self.root)
         with contextlib.closing(sqlite3.connect(self.db)) as db:
             db.execute("PRAGMA user_version = 1")
         before = self.counts()
@@ -883,7 +959,7 @@ class Migration(unittest.TestCase):
         r = copy.deepcopy(self.records[2])
         reason = next(x for v in r["record"]["verdicts"] for x in v["reasons"] if x["code"] == "hosting.memory.unmeasured")
         reason["params"]["unmeasuredReason"] = "voices-unknown"
-        q.put(r["record"], scope="user", offer=r["offer"], host_class=r["hostClass"], contract_dir=contract_dir(), root=self.root)
+        q.put(r["record"], scope="user", offer=r["offer"], host_class=r["hostClass"], depth="full", under_load=0, contract_dir=contract_dir(), root=self.root)
         self.assertEqual(self.counts()["record"], len(self.records))
         with contextlib.closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT word FROM reason_param WHERE name = 'unmeasuredReason'").fetchall(), [("voices-unknown",)])
@@ -917,6 +993,9 @@ class Migration(unittest.TestCase):
         checker = q.Checker(q.Domains(contract_dir()))
         with open(os.path.join(steps, "1-to-5.sql"), "w", encoding="utf-8") as f:
             f.write(script.replace(mark, mark + line))
+        for n in os.listdir(os.path.join(REPO, "schema", "migrations")):   # 1 reaches the store's version through 5
+            if not n.startswith("1-to-"):
+                shutil.copy(os.path.join(REPO, "schema", "migrations", n), steps)
         q.migrate(self.db, 1, q.schema_version(), checker, migrations=steps)
         with contextlib.closing(sqlite3.connect(self.db)) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM reason WHERE code = ?", (old,)).fetchone(), (0,))
@@ -929,8 +1008,60 @@ class Migration(unittest.TestCase):
         self.assertEqual(cm.exception.name, "migration-word-unknown")
         self.assertIn(old, str(cm.exception))
 
+    def test_a_layer_at_1_reaches_6_through_5_marked_full_and_not_under_load(self):
+        self.layer()
+        self.open_it()
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT DISTINCT depth, under_load FROM record").fetchall(), [("full", 0)])
+        self.assertEqual([os.path.basename(p) for p in q.migration(1, 6)], ["1-to-5.sql", "5-to-6.sql"])
+        self.assertEqual([os.path.basename(p) for p in q.migration(4, 6)], ["4-to-5.sql", "5-to-6.sql"])
+        self.assertEqual([os.path.basename(p) for p in q.migration(5, 6)], ["5-to-6.sql"])
+
+    def test_a_layer_at_6_reaches_7_with_no_crash_block(self):
+        # a layer at 6: the fixture taken to 6 by the DDL without the crash block and the steps without 6-to-7
+        with open(q.SCHEMA_SQL, encoding="utf-8") as f:
+            ddl = f.read()
+        v6 = "".join(line for line in ddl.splitlines(True) if not line.lstrip().startswith(("crash_", "-- the crash block")))
+        v6 = v6.replace("The qualification store, user_version 7", "The qualification store, user_version 6", 1)
+        self.assertNotIn("crash_", v6)
+        schema6 = os.path.join(self.tmp, "qualification-6.sql")
+        with open(schema6, "w", encoding="utf-8") as f:
+            f.write(v6)
+        steps = os.path.join(self.tmp, "migrations")
+        shutil.copytree(os.path.join(REPO, "schema", "migrations"), steps)
+        os.unlink(os.path.join(steps, "6-to-7.sql"))
+        self.layer()
+        checker = q.Checker(q.Domains(contract_dir()))
+        q.migrate(self.db, 1, 6, checker, schema=schema6, migrations=steps)
+        os.unlink(self.db + ".user_version-1")
+        before = self.counts()
+        with contextlib.closing(sqlite3.connect(self.db)) as db:   # the word columns the layer at 6 holds
+            held6 = {(t, c) for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+                     for (c,) in db.execute(f'SELECT name FROM pragma_table_info("{t}")').fetchall()}
+        self.open_it()
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone(), (7,))
+            self.assertEqual(db.execute("SELECT DISTINCT crash_step, crash_reproducer FROM record").fetchall(), [(None, None)])
+        after = self.counts()
+        # at 6 the layer holds the installed items of its own word columns only; 7 adds those of the crash block
+        rows = checker.rows()
+        self.assertEqual(before.pop("word_check"), len([r for r in rows if (r[0], r[1]) in held6]))
+        self.assertEqual(after.pop("word_check"), len(rows))
+        self.assertGreater(len(rows), len([r for r in rows if (r[0], r[1]) in held6]), "7 added no word column")
+        self.assertEqual(after, before)
+        self.assertTrue(os.path.isfile(self.db + ".user_version-6"))
+        self.assertEqual([os.path.basename(p) for p in q.migration(1, 7)], ["1-to-5.sql", "5-to-6.sql", "6-to-7.sql"])
+        self.assertEqual([os.path.basename(p) for p in q.migration(6, 7)], ["6-to-7.sql"])
+
+    def test_without_the_step_of_5_to_6_no_layer_below_6_is_migrated(self):
+        steps = os.path.join(self.tmp, "migrations")
+        shutil.copytree(os.path.join(REPO, "schema", "migrations"), steps)
+        os.unlink(os.path.join(steps, "5-to-6.sql"))
+        for got in (1, 4, 5):
+            self.assertIsNone(q.migration(got, 6, steps), got)
+
     def test_a_layer_of_a_version_no_step_reaches_is_refused(self):
-        self.layer("PRAGMA user_version = 7;")
+        self.layer("PRAGMA user_version = 8;")
         with self.assertRaises(q.Refusal) as cm:
             self.open_it()
         self.assertEqual(cm.exception.name, "schema-other")
@@ -941,11 +1072,12 @@ class Command(Layer):
 
     def run_cmd(self, *args, stdin=""):
         cmd = [sys.executable, "-B", COMMAND, *args]
-        return subprocess.run(cmd, input=stdin, capture_output=True, text=True)
+        # a verb given no --contract-dir (delete) reads OMX_CONTRACT_PATH: the contract the test's puts were checked against
+        return subprocess.run(cmd, input=stdin, capture_output=True, text=True, env={**os.environ, "OMX_CONTRACT_PATH": contract_dir()})
 
     def put_cmd(self, rec=None, *extra, offer=None, cls=None, scope="user"):
         return self.run_cmd("put", "--scope", scope, "--offer", offer or self.offer, "--host-class", cls or self.cls,
-                            "--root", self.root, "--contract-dir", contract_dir(), *extra,
+                            "--depth", "full", "--under-load", "0", "--root", self.root, "--contract-dir", contract_dir(), *extra,
                             stdin=json.dumps(rec if rec is not None else self.rec))
 
     def key_args(self, **kw):
@@ -1017,16 +1149,33 @@ class Command(Layer):
         self.assertIn("refused: word-unknown:", r.stderr)
 
     def test_standard_input_that_is_no_json_is_refused(self):
-        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--root", self.root,
+        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--depth", "full", "--under-load", "0",
+                         "--root", self.root,
                          "--contract-dir", contract_dir(), stdin="{not json")
         self.assertEqual(r.returncode, 1)
         self.assertIn("refused: file-unreadable:", r.stderr)
 
     def test_an_absent_contract_directory_is_refused(self):
-        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--root", self.root,
+        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--depth", "full", "--under-load", "0",
+                         "--root", self.root,
                          "--contract-dir", os.path.join(self.tmp, "nope"), stdin=json.dumps(self.rec))
         self.assertEqual(r.returncode, 1)
         self.assertIn("refused: contract.dir.absent:", r.stderr)
+
+    def test_the_marks_are_stored_and_a_put_without_them_is_a_usage_error(self):
+        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--depth", "quick",
+                         "--under-load", "1", "--root", self.root, "--contract-dir", contract_dir(), stdin=json.dumps(self.rec))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(db.execute("SELECT depth, under_load FROM record").fetchall(), [("quick", 1)])
+        for marks in (["--depth", "full"], ["--under-load", "0"]):
+            r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, *marks, "--root",
+                             self.root, "--contract-dir", contract_dir(), stdin=json.dumps(self.rec))
+            self.assertEqual(r.returncode, 2, marks)
+        r = self.run_cmd("put", "--scope", "user", "--offer", self.offer, "--host-class", self.cls, "--depth", "full",
+                         "--under-load", "yes", "--root", self.root, "--contract-dir", contract_dir(), stdin=json.dumps(self.rec))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("refused: field-type:", r.stderr)
 
     def test_a_scope_that_is_none_is_a_usage_error(self):
         r = self.run_cmd("put", "--scope", "world", "--offer", "default", "--host-class", "x86-64")

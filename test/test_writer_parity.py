@@ -9,7 +9,8 @@ Both writers are fed the same record sets, record by record into a user layer ea
 no-figures, and tools/qualification_db.py's put, delete and put_no_figures. After the puts, and again after deletes and
 records with no figures, the two layers must hold the same rows: sqldiff prints nothing (when it is installed) and the
 dumps (every statement of iterdump, in order, and user_version) are equal. A refusal fed to both is refused by both by
-the same name, and leaves both layers as they were. With no set named, one set of each class is fed whole: the Pi 5
+the same name, and leaves both layers as they were; a crash record (section 3.12) is put alike, and one
+that cannot be verified is refused by both by one name. With no set named, one set of each class is fed whole: the Pi 5
 (rpi5) set and the x86-64 (fedora44) set below. Exit 0 when every set gives the same layer, 1 naming the first
 difference.
 """
@@ -73,6 +74,11 @@ def c_refusal(rc, err):
     return line[len(pre):].split(":", 1)[0] if line.startswith(pre) else f"(exit {rc}: {line})"
 
 
+def marks(i):
+    """the marks of the i-th put (section 3.11): every third a quick record measured under load, the rest full"""
+    return ("quick", 1) if i % 3 == 0 else ("full", 0)
+
+
 def feed(cmd, cdir, cls, setdir, work):
     files = sorted((f for f in os.listdir(setdir) if f.endswith(SUFFIX)), key=os.fsencode)
     pyroot, croot = os.path.join(work, "py"), os.path.join(work, "c")
@@ -80,14 +86,16 @@ def feed(cmd, cdir, cls, setdir, work):
     os.makedirs(croot)
     pylayer, clayer = os.path.join(pyroot, q.LAYER_FILE), os.path.join(croot, q.LAYER_FILE)
     keys = []
-    for f in files:
+    for i, f in enumerate(files):
+        depth, under_load = marks(i)
         offer = f[: -len(SUFFIX)].rpartition(".")[2]
         with open(os.path.join(setdir, f), "rb") as fh:
             data = fh.read()
         rec = json.loads(data)
-        pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, contract_dir=cdir, root=pyroot))
-        cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--root", croot,
-                                    "--contract-dir", cdir], data))
+        pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, depth=depth, under_load=under_load,
+                                      contract_dir=cdir, root=pyroot))
+        cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", depth,
+                                    "--under-load", str(under_load), "--root", croot, "--contract-dir", cdir], data))
         if pr != cr:
             return f"{cls}/{f}: python refused {pr}, c {cr}"
         if pr is None:
@@ -104,8 +112,9 @@ def feed(cmd, cdir, cls, setdir, work):
     with open(os.path.join(setdir, f), "rb") as fh:
         data = fh.read()
     offer = f[: -len(SUFFIX)].rpartition(".")[2]
-    q.put(json.loads(data), scope="user", offer=offer, host_class=cls, contract_dir=cdir, root=pyroot)
-    rc, err = c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--root", croot, "--contract-dir", cdir], data)
+    q.put(json.loads(data), scope="user", offer=offer, host_class=cls, depth="full", under_load=0, contract_dir=cdir, root=pyroot)
+    rc, err = c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", "full", "--under-load", "0",
+                          "--root", croot, "--contract-dir", cdir], data)
     if rc != 0:
         return f"{cls}/{f}: the second put was refused: {err}"
     d = same(pylayer, clayer, f"{cls}: a record put again")
@@ -134,12 +143,55 @@ def feed(cmd, cdir, cls, setdir, work):
     # a refusal is refused by both by one name and writes nothing
     rec = json.loads(data)
     rec["verdicts"][0]["rating"] = "excellent"
-    pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, contract_dir=cdir, root=pyroot))
-    cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--root", croot,
-                                "--contract-dir", cdir], json.dumps(rec).encode()))
+    pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, depth="full", under_load=0, contract_dir=cdir,
+                                  root=pyroot))
+    cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", "full",
+                                "--under-load", "0", "--root", croot, "--contract-dir", cdir], json.dumps(rec).encode()))
     if pr != "word-unknown" or cr != "word-unknown":
         return f"{cls}: a word outside its domain: python refused {pr}, c {cr}"
-    return same(pylayer, clayer, f"{cls}: after a refusal")
+    # the marks are refused by both by one name: a depth no item holds, an under_load that is not 0 or 1
+    for depth, under_load, name in (("deep", 0, "word-unknown"), ("full", 2, "field-type")):
+        pr = py_refusal(lambda: q.put(json.loads(data), scope="user", offer=offer, host_class=cls, depth=depth,
+                                      under_load=under_load, contract_dir=cdir, root=pyroot))
+        cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", depth,
+                                    "--under-load", str(under_load), "--root", croot, "--contract-dir", cdir], data))
+        if pr != name or cr != name:
+            return f"{cls}: the marks {depth}/{under_load}: python refused {pr}, c {cr}, want {name}"
+    d = same(pylayer, clayer, f"{cls}: after a refusal")
+    if d:
+        return d
+    # section 3.12: a crash record is put by both alike; one that cannot be verified is refused by both by one name
+    offer = f[: -len(SUFFIX)].rpartition(".")[2]
+    block = {"step": "reactivate", "rate": 44100, "fromRate": 192000, "quantum": 512, "signal": "SIGSEGV",
+             "detail": "deactivate, then activate(44100, 512, 512) after 192000 Hz",
+             "reproducer": "plugin-hostd-probe run --rates 192000,44100 --quantum 512 --out repro.probe.json x.clap y",
+             "log": {"file": "x.stderr.0123456789ab.log", "sha256": "ab" * 32}}
+
+    def crashed(crash=block, outcome="probe.crashed"):
+        r = json.loads(data)
+        r["probe"]["outcome"] = outcome
+        if crash is not None:
+            r["crash"] = crash
+        r["verdicts"][0].update(measured=True, rating="unsuitable", qualified=False, deciding="probe.crashed")
+        r["verdicts"][0]["reasons"].append({"dimension": "stability", "rating": "unsuitable", "code": "probe.crashed",
+                                            "params": {"step": "reactivate", "signal": "SIGSEGV"}})
+        return r
+    no_repro = {k: v for k, v in block.items() if k != "reproducer"}
+    for what, rec, name in (("no block", crashed(None), "field-absent"), ("no reproducer", crashed(no_repro), "field-absent"),
+                            ("a block on probe.ok", crashed(outcome="probe.ok"), "crash-not-crashed")):
+        pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, depth="full", under_load=0,
+                                      contract_dir=cdir, root=pyroot))
+        cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", "full",
+                                    "--under-load", "0", "--root", croot, "--contract-dir", cdir], json.dumps(rec).encode()))
+        if pr != name or cr != name:
+            return f"{cls}: a crash record with {what}: python refused {pr}, c {cr}, want {name}"
+    rec = crashed()
+    q.put(rec, scope="user", offer=offer, host_class=cls, depth="full", under_load=0, contract_dir=cdir, root=pyroot)
+    rc, err = c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", "full", "--under-load", "0",
+                          "--root", croot, "--contract-dir", cdir], json.dumps(rec).encode())
+    if rc != 0:
+        return f"{cls}: the crash record was refused by the C writer: {err}"
+    return same(pylayer, clayer, f"{cls}: after a crash record")
 
 
 def main(argv):

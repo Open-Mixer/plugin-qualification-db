@@ -8,7 +8,7 @@
 Without arguments every set under records/ is checked. A set passes when:
 
 - its provenance.json is plugin-qualify.distributed-provenance/1, names the set and host class of its directory,
-  and the package plugin-db-qualification-<host class>-<set>, and its hostProfile and host classes are words of the
+  and the package plugin-qualification-db-<host class>-<set>, and its hostProfile and host classes are words of the
   `qualification` domain (plugin-hostd's, read from OMX_CONTRACT_PATH, else the installed contract directory);
 - every *.qualification.json is a plugin-qualify.qualification-record/1 with its binary's files and its probe output
   beside it, whose size and SHA-256 are the ones the record names (a record with no verdict for the provenance's
@@ -18,6 +18,9 @@ Without arguments every set under records/ is checked. A set passes when:
   omx-clap-host, plugin-hostd, mod-host and jalv with the same checks), and a set that holds them holds their
   comparison-summary.json, a publishable plugin-qualify.comparison-summary/1 of exactly those records, in which mod-host
   and jalv ran: a comparison without its references is never shipped;
+- every *.pending.json is the side file of a record beside it (<name>.pending.json of <name>.qualification.json): a
+  non-empty object of the fields the store holds no column for yet (PENDING_FIELDS, package and
+  resourceHints), moved out of the record as the device wrote them (issue #17);
 - nothing else is in the directory (no *.unmeasured.json: an unmeasured record never applies);
 - it is no dry run and not the console key (issue #5's ruling): a set named dry-*, a provenance source naming a
   records/*/dry-* branch, a clap_path or lv2_path setting under /work/dry/, or a record whose binary or a file of its
@@ -36,8 +39,13 @@ import os
 import re
 import sys
 
+
 RECORD = ".qualification.json"
 PROBE = ".probe.json"
+# the side file of a record (tools/store_form.py, issue #17): <name>.pending.json beside <name>.qualification.json, the
+# record fields the store holds no column for yet, as the device wrote them; this list is the one store_form reads
+PENDING = ".pending.json"
+PENDING_FIELDS = ("package", "resourceHints")
 PROVENANCE_SCHEMA = "plugin-qualify.distributed-provenance/1"
 RECORD_SCHEMA = "plugin-qualify.qualification-record/1"
 COMPARISON = ".comparison.json"
@@ -70,16 +78,21 @@ def pin_digest_ok(entry):
 
 
 def qualification_words(item):
-    """The words of an item of the `qualification` domain (plugin-hostd's): the first directory of OMX_CONTRACT_PATH (a ':'
-    list) that holds the domain, else the installed contract directory. A domain that is absent, or without the item, ends
-    the run naming it."""
+    """The words of an item of the `qualification` domain (plugin-qualification-contract's): the first directory of
+    OMX_CONTRACT_PATH (a ':' list) that holds the domain, else the installed contract directory. A domain that is absent,
+    or without the item, ends the run naming it.
+
+    PRE: item is the name of an item, a non-empty string (checked: the run ends naming it).
+    POST: the item's words in the domain's order; or the run ends (SystemExit) naming the domain or the item."""
+    if not isinstance(item, str) or not item:
+        raise SystemExit("check-records: %r is no item name" % (item,))
     dirs = [d for d in os.environ.get("OMX_CONTRACT_PATH", "").split(":") if d] + [INSTALLED_CONTRACT_DIR]
     for d in dirs:
         path = os.path.join(d, "qualification", "qualification.json")
         if os.path.isfile(path):
             break
     else:
-        raise SystemExit("check-records: the qualification domain is in none of %s (plugin-hostd-contract installs it)" % ", ".join(dirs))
+        raise SystemExit("check-records: the qualification domain is in none of %s (plugin-qualification-contract installs it)" % ", ".join(dirs))
     try:
         with open(path, encoding="utf-8") as f:
             return [e["const"] for e in json.load(f)["components"]["schemas"][item]["oneOf"]]
@@ -192,6 +205,11 @@ def summary_problems(summary, set_name, host_class, records):
 
 
 def check_set(path):
+    """The problems of the record set at path, as plugin-qualify-sync reads it, and its number of records.
+    PRE: path is a records/<host class>/<set>/ directory (a missing provenance is a problem, not a raise).
+    POST: (problems, records): every problem one line naming the file and why, an empty list a set that passes; records
+    the number of records the set holds (0 when its provenance cannot be read)."""
+    assert isinstance(path, str) and path, "path names a set's directory"
     problems = []
     path = os.path.normpath(path)
     set_name = os.path.basename(path)
@@ -210,7 +228,7 @@ def check_set(path):
         bad("provenance.json", f"schema is {prov.get('schema')!r}, not {PROVENANCE_SCHEMA}")
     if prov.get("set") != set_name or prov.get("hostClass") != host_class:
         bad("provenance.json", f"names set {prov.get('set')!r} and host class {prov.get('hostClass')!r}, not its directory's")
-    want = f"plugin-db-qualification-{host_class}-{set_name}"
+    want = f"plugin-qualification-db-{host_class}-{set_name}"
     if (prov.get("package") or {}).get("name") != want:
         bad("provenance.json", f"names the package {(prov.get('package') or {}).get('name')!r}, not {want}")
     host = prov.get("hostProfile")
@@ -246,6 +264,19 @@ def check_set(path):
     comparisons = []
     for name in names:
         if name == "provenance.json" or name.endswith(PROBE):
+            continue
+        if name.endswith(PENDING):
+            if name[: -len(PENDING)] + RECORD not in names:
+                bad(name, "is the side file of no record beside it")
+                continue
+            try:
+                with open(os.path.join(path, name), encoding="utf-8") as f:
+                    side = json.load(f)
+            except (OSError, ValueError) as e:
+                bad(name, f"does not read ({e})")
+                continue
+            if not isinstance(side, dict) or not side or not set(side) <= set(PENDING_FIELDS):
+                bad(name, f"is not an object of {', '.join(PENDING_FIELDS)} alone, the fields the store takes no column for yet")
             continue
         if name.endswith(COMPARISON):
             try:
@@ -334,6 +365,7 @@ def check_set(path):
         problems.append(f"{path}: holds no record")
     if without_verdict:
         print(f"{path}: {without_verdict} records hold no verdict for {host} and never apply under it")
+    assert all(isinstance(p, str) for p in problems) and records >= 0, "problems are lines, records a count"
     return problems, records
 
 

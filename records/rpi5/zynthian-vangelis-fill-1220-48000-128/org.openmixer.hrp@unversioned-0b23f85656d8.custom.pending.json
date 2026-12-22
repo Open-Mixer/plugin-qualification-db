@@ -1,0 +1,10 @@
+{
+  "package": {
+    "format": "deb",
+    "name": "omx-plugins-clap",
+    "version": "0.22.11",
+    "release": null,
+    "distro": "trixie",
+    "arch": "arm64"
+  }
+}

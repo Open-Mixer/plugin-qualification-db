@@ -48,7 +48,7 @@ spec:
         - {name: HOST_CLASS, value: x86-64}
         - {name: SET, value: "__RUN__"}
         - {name: BASES, value: "48000/512 96000/256"}
-        - {name: REPO, value: "git@github.com:Open-Mixer/plugin-db-qualification.git"}
+        - {name: REPO, value: "git@github.com:Open-Mixer/plugin-qualification-db.git"}
         # the omx effects come with omx-plugins; these are the instruments the console ships, measured with them first
         - {name: INCLUDED, value: "clap-surge-xt clap-dexed clap-obxf clap-six-sines clap-monique-monosynth clap-ultramaster-kr106 clap-jc303 clap-openwurli clap-aeolus_plugin clap-rustydrumgizmo"}
         - {name: MEMORY_LIMIT, value: "6G"}

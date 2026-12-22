@@ -27,12 +27,6 @@ if not os.path.exists(SCHEMA_SQL):
 # the migrations, <from>-to-<to>.sql: beside the DDL (plugin-qualification-db-schema's migrations/), in schema/ of a checkout
 MIGRATIONS = os.path.join(os.path.dirname(SCHEMA_SQL), "migrations")
 RECORD_SCHEMA = "plugin-qualify.qualification-record/1"
-DOMAINS = ("qualification", "machine", "probe", "plugin-db", "hosting")
-# every one is a domain document: <contractdir>/<domain>/<domain>.json, at its info.version. `hosting` is omx-clap's domain
-# (omx-clap-core's contract.d/hosting, shipped by omx-clap-contract since 0.35.0): its items HOSTING_<group>_CODES hold the
-# hosting.* words as each one's const, as every other domain does. The contract package omx-clap (<contractdir>/omx-clap/,
-# its data/hosting.json of items of kind codes, which held them before) is no source of words, and nothing falls back to it.
-DOCUMENT_DOMAINS = DOMAINS
 
 
 class Refusal(Exception):
@@ -234,8 +228,12 @@ def _cell():
 
 
 def _record():
+    """The map of a record's fields to its columns (spec section 3.5), the crash block (section 3.12) among them.
+
+    PRE: none.
+    POST: an Obj whose fields are the record's top-level keys, schema, plugin and binary required."""
     r = "record"
-    return Obj({
+    out = Obj({
         "schema": L(r, "schema"),
         "plugin": Obj({"format": L("plugin", "format"), "id": L("plugin", "uri"), "name": O(r, "plugin_name")}, req=True),
         "binary": Obj({
@@ -304,6 +302,17 @@ def _record():
         "tool": Obj({
             "runner": L(r, "tool_runner"), "child": L(r, "tool_child"), "interposer": O(r, "tool_interposer"),
         }, req=True),
+        # section 3.12: a crash, as the record that verifies it (the call sequence is a sentence)
+        "crash": Obj({
+            "step": O(r, "crash_step"),
+            "rate": O(r, "crash_rate", "int"),
+            "fromRate": O(r, "crash_from_rate", "int"),
+            "quantum": O(r, "crash_quantum", "int"),
+            "signal": O(r, "crash_signal"),
+            "detail": Sentence(),
+            "reproducer": O(r, "crash_reproducer"),
+            "log": Obj({"file": L(r, "crash_log_file"), "sha256": L(r, "crash_log_sha256")}),
+        }),
         "probe": Obj({
             "file": L(r, "probe_file"),
             "sha256": L(r, "probe_sha256"),
@@ -438,8 +447,8 @@ def _record():
             })),
         }, anchor=(r, "rejudged_at")),
     }, req=True)
-
-
+    assert all(out.fields[k].req for k in ("schema", "plugin", "binary")), "schema, plugin and binary are required"
+    return out
 
 
 RECORD = _record()
@@ -448,92 +457,51 @@ RECORD = _record()
 # ---------------------------------------------------------------------------------------------------------------------
 # Words: the owner items of each word column (section 3.4). The item names are the table's; the words are the domains'.
 # ---------------------------------------------------------------------------------------------------------------------
-def _q(name):
-    return ("qualification", "QUALIFICATION_" + name)
+_ADAPTER_PARTS = [("qualification", "QUALIFICATION_ADAPTER_HOSTS"), ("qualification", "QUALIFICATION_ADAPTER_CODE_KINDS"),
+                  ("probe", "PROBE_SIGNALS")]
+# the word columns: schema/word-columns.tsv, beside the DDL (plugin-qualification-db-schema's file when installed), the
+# one declaration the C writer compiles in too
+WORD_COLUMNS = os.path.join(os.path.dirname(SCHEMA_SQL), "word-columns.tsv")
 
 
-_ADAPTER_PARTS = [_q("ADAPTER_HOSTS"), _q("ADAPTER_CODE_KINDS"), ("probe", "PROBE_SIGNALS")]
-_HOSTING = ("hosting", "HOSTING_*CODES")  # every item of the hosting domain named HOSTING_<group>_CODES
-_PROBE_OUT = [("probe", "PROBE_OUTCOMES"), _q("MEMORY_BOUND_OUTCOMES")]
-_RATING = [_q("MEASUREMENT_VERDICT_RATINGS")]
-_DIM = [_q("MEASUREMENT_DIMENSIONS")]
-_PROFILE = [_q("HOST_PROFILES")]
-# a param word is a figure word, or the unmeasured reason of a figure that was not measured (unmeasuredReason)
-_PARAM_WORDS = [_q("REASON_PARAM_WORDS"), _q("MEASUREMENT_UNMEASURED_REASONS"), _q("MEMORY_LIMIT_MECHANISMS")]
+def load_word_columns(path=None):
+    """{(table, column): [(domain, item)]} of the word columns' declaration, in its order (section 3.4).
 
-WORDS = {
-    ("plugin", "format"): [("plugin-db", "PLUGIN_DB_ADDRESS_FORMATS")],
-    ("record_set", "host_class"): [_q("HOST_CLASSES")],
-    ("record", "host_class"): [_q("HOST_CLASSES")],
-    ("record_set", "tier"): [_q("SET_TIERS")],
-    ("record_set", "host_profile"): _PROFILE,
-    ("verdict", "host"): _PROFILE,
-    ("no_figures", "format"): [("plugin-db", "PLUGIN_DB_ADDRESS_FORMATS")],
-    ("no_figures", "host"): _PROFILE,
-    ("no_figures", "reason"): [_q("NO_FIGURES_REASONS")],
-    ("cost_entry", "host"): _PROFILE,
-    ("tier", "host"): _PROFILE,
-    ("record", "adapter_host"): [_q("ADAPTER_HOSTS")],
-    ("history_verdict", "host"): _PROFILE,
-    ("history_verdict", "measured"): [_q("PIN_VERDICTS")],
-    ("history_verdict", "adjusted"): [_q("PIN_VERDICTS")],
-    ("history_verdict", "move"): [_q("HISTORY_MOVES")],
-    ("history_verdict", "reason"): [_q("HISTORY_REASONS")],
-    ("set_setting", "key"): [_q("SYNC_SETTINGS")],
-    ("record", "offer"): [_q("OFFERS")],
-    ("record", "pkg_format"): [_q("PACKAGE_FORMATS")],
-    ("record", "pkg_distro"): [_q("PACKAGE_DISTROS")],
-    ("record", "pkg_arch"): [_q("PACKAGE_ARCHES")],
-    ("record", "mc_arch"): [("machine", "MACHINE_ARCHES")],
-    ("record", "mc_core_band"): [("machine", "MACHINE_CORE_BANDS")],
-    ("record", "mc_clock_band"): [("machine", "MACHINE_CLOCK_BANDS")],
-    ("record", "mc_family"): [("machine", "MACHINE_FAMILIES")],
-    ("record", "probe_reason"): [("probe", "PROBE_REASONS")],
-    ("record", "probe_outcome"): _PROBE_OUT,
-    ("cell", "outcome"): _PROBE_OUT,
-    ("probe_end", "outcome"): _PROBE_OUT,
-    ("memory_run_cell", "outcome"): _PROBE_OUT,
-    ("probe_end", "step"): [("probe", "PROBE_STEPS")],
-    ("probe_end", "signal"): [("probe", "PROBE_SIGNALS")],
-    ("record", "adapter_code"): _ADAPTER_PARTS,
-    ("adapter_cell", "code"): _ADAPTER_PARTS,
-    ("verdict", "rating"): _RATING,
-    ("tier", "rating"): _RATING,
-    ("reason", "rating"): _RATING,
-    ("verdict", "hosting"): [_q("VERDICT_HOSTINGS")],
-    ("tier_offered", "tier"): [_q("VERDICT_HOSTINGS")],
-    ("verdict", "arm"): [_q("VERDICT_ARMS")],
-    ("verdict", "deciding"): [_HOSTING] + _PROBE_OUT + _ADAPTER_PARTS,
-    ("tier", "deciding"): [_HOSTING] + _PROBE_OUT + _ADAPTER_PARTS,
-    ("reason", "code"): [_HOSTING] + _PROBE_OUT + _ADAPTER_PARTS,
-    ("history_blocked", "code"): [_q("HISTORY_BLOCKERS"), _HOSTING] + _PROBE_OUT + _ADAPTER_PARTS,
-    ("not_measured", "code"): [_HOSTING],
-    ("unmeasured", "code"): [_HOSTING],
-    ("cell", "latency_code"): [_HOSTING],
-    ("reason", "dimension"): _DIM,
-    ("unmeasured", "dimension"): _DIM,
-    ("not_measured", "dimension"): _DIM,
-    ("reason_param", "name"): [_q("REASON_PARAMS")],
-    ("adapter_param", "name"): [_q("REASON_PARAMS")],
-    ("adapter_cell_param", "name"): [_q("REASON_PARAMS")],
-    ("reason_param", "word"): _PARAM_WORDS,
-    ("adapter_param", "word"): _PARAM_WORDS,
-    ("adapter_cell_param", "word"): _PARAM_WORDS,
-    ("tier", "tier"): [_q("RECORD_TIERS")],
-    ("cell", "latency_unmeasured_reason"): [_q("MEASUREMENT_UNMEASURED_REASONS")],
-    ("cell", "mem_unmeasured_reason"): [_q("MEASUREMENT_UNMEASURED_REASONS")],
-    ("cell", "voices_basis"): [_q("MEASUREMENT_VOICE_BASES")],
-    ("cost_entry", "voices_basis"): [_q("MEASUREMENT_VOICE_BASES")],
-    ("cell", "mem_basis"): [_q("MEASUREMENT_VOICE_BASES")],
-    ("cell", "mem_limit_mechanism"): [_q("MEMORY_LIMIT_MECHANISMS")],
-    ("memory_run_cell", "mem_limit_mechanism"): [_q("MEMORY_LIMIT_MECHANISMS")],
-    ("cell", "note_sweep_dialect"): [_q("NOTE_SWEEP_DIALECTS")],
-    ("run_step", "step"): [_q("RUN_STEPS")],
-    ("run_step", "result"): [_q("STEP_RESULTS")] + _PROBE_OUT,
-    ("run_step", "code"): [_q("STEP_CODES")],
-    ("rejudged_owe", "code"): [_q("REJUDGE_OWES")],
-    ("rejudged_owe", "measurement"): [_q("REJUDGE_MEASUREMENTS")],
-}
+    PRE: path None (the declaration beside the DDL) or a file's path.
+    POST: every (table, column) once, each with at least one (domain, item); or Refusal schema-unreadable."""
+    assert path is None or isinstance(path, (str, os.PathLike)), path
+    path = path or WORD_COLUMNS
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for n, line in enumerate(f, 1):
+                line = line.rstrip("\n")
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split("\t")
+                if len(parts) != 3 or (parts[0], parts[1]) in out or not parts[2]:
+                    raise Refusal("schema-unreadable", f"{path}:{n}: not <table> TAB <column> TAB <domain>:<ITEM> ..., once each")
+                items = []
+                for ref in parts[2].split(" "):
+                    dom, colon, item = ref.partition(":")
+                    if not colon or not dom or not item:
+                        raise Refusal("schema-unreadable", f"{path}:{n}: {ref!r} is not <domain>:<ITEM>")
+                    items.append((dom, item))
+                out[(parts[0], parts[1])] = items
+    except OSError as e:
+        raise Refusal("schema-unreadable", f"{path}: {e}") from e
+    assert all(items for items in out.values())
+    return out
+
+
+WORDS = load_word_columns()
+# the domains the words come from: every one the word columns name, each a domain document
+# (<contractdir>/<domain>/<domain>.json, at its info.version). `hosting` is omx-clap's domain (omx-clap-core's
+# contract.d/hosting, shipped by omx-clap-contract since 0.35.0): its items HOSTING_<group>_CODES hold the hosting.* words
+# as each one's const, as every other domain does. The contract package omx-clap (<contractdir>/omx-clap/, its
+# data/hosting.json of items of kind codes, which held them before) is no source of words, and nothing falls back to it.
+DOMAINS = tuple(dict.fromkeys(d for items in WORDS.values() for d, _ in items))
+DOCUMENT_DOMAINS = DOMAINS
 _ADAPTER_COLUMNS = {(t, c) for (t, c), items in WORDS.items() if _ADAPTER_PARTS[0] in items and _ADAPTER_PARTS[1] in items}
 
 
@@ -826,7 +794,15 @@ def as_pinned(rec):
 
 
 def parse_record(checker, label, rec):
-    """A record's value to its rows, refusing by name: section 3.5 (words, fields) and section 3.7 (the binary)."""
+    """A record's value to its rows, refusing by name: section 3.5 (words, fields), section 3.7 (the binary) and section
+    3.12 (a crash record verifies itself).
+
+    PRE: checker is a Domains of the installed contract; rec is a decoded record (a dict) or the value a caller pins.
+    POST: (emitter, scope) whose scope holds the record's rows; raises Refusal, by name, for any field, word, binary or
+    crash rule the record breaks, and nothing is written.
+    """
+    if checker is None:
+        raise ValueError("parse_record: no contract checker")
     em = Emitter(checker, label)
     scope = Scope({"record": {}, "plugin": {}})
     if isinstance(rec, dict):
@@ -840,7 +816,38 @@ def parse_record(checker, label, rec):
     if p["format"] != "clap" and "host_extensions" in r:
         em.refuse("field-unmapped", "hostExtensions", f"no column holds this field of a {p['format']} record")
     check_binary(em, rec["binary"])
+    check_crash(em, rec)
+    assert "record" in scope.rows and "plugin" in scope.rows, "the scope holds the record's rows"
     return em, scope
+
+
+CRASHED = "probe.crashed"
+
+
+def check_crash(em, rec):
+    """Section 3.12: a verdict that says a crash made the plugin unsuitable (deciding probe.crashed) is verified by the
+    record's crash block, which names the step it died in and the command that replays it; only a record whose probe
+    crashed has one. Such a record that cannot be verified is refused by name. A record of the law before (a crash
+    judged unknown, unmeasured) claims no crash verdict and is taken as it is until it is judged again.
+
+    PRE: em is the record's Emitter; rec is the decoded record, its fields already mapped.
+    POST: returns None when the record's crash is verifiable or it claims none; else raises Refusal field-absent (crash,
+    crash.step, crash.reproducer) or crash-not-crashed.
+    """
+    if not isinstance(rec, dict):
+        raise ValueError("check_crash: the record is not an object")
+    outcome = rec.get("probe", {}).get("outcome")
+    crash = rec.get("crash")
+    claims = any(v.get("deciding") == CRASHED and v.get("rating") == "unsuitable" for v in rec.get("verdicts", []))
+    if crash is not None and outcome != CRASHED:
+        em.refuse("crash-not-crashed", "crash", f"a crash block on a record whose probe ended {outcome}")
+    if claims and not isinstance(crash, dict):
+        em.refuse("field-absent", "crash", "a verdict decided by probe.crashed is verified by the record's crash block")
+    if isinstance(crash, dict):
+        for k in ("step", "reproducer"):
+            if crash.get(k) in (None, ""):
+                em.refuse("field-absent", f"crash.{k}", "a crash names the step it died in and the command that replays it")
+    assert crash is None or outcome == CRASHED, "only a crashed probe carries a crash block"
 
 
 def check_binary(em, binary):
@@ -901,37 +908,71 @@ def layer_path(scope, root=None):
 
 
 def migration(got, version, migrations=None):
-    """The script that takes a store from user_version `got` to `version`, or None: one step, <got>-to-<version>.sql."""
-    path = os.path.join(migrations or MIGRATIONS, f"{got}-to-{version}.sql")
-    return path if os.path.isfile(path) else None
+    """The scripts that take a store from user_version `got` to `version`, in the order they run, or None: the steps
+    <from>-to-<to>.sql, one from each version, each starting where the one before ended (1, 2, 3 and 4 through 5, then 5
+    to 6; spec section 3.6).
+
+    PRE: got and version are ints.
+    POST: a non-empty list of existing step files whose chain goes from `got` to exactly `version`, or None (checked)."""
+    if type(got) is not int or type(version) is not int:
+        raise Refusal("schema-other", f"user_version {got!r} to {version!r}: no version is an int")
+    d = migrations or MIGRATIONS
+    steps, at = [], got
+    names = os.listdir(d) if os.path.isdir(d) else []
+    while at < version:
+        nxt = sorted(int(m.group(1)) for m in (re.fullmatch(rf"{at}-to-(\d+)\.sql", n) for n in names) if m)
+        if len(nxt) != 1 or nxt[0] <= at:
+            return None
+        steps.append(os.path.join(d, f"{at}-to-{nxt[0]}.sql"))
+        at = nxt[0]
+    out = steps if steps and at == version else None
+    assert out is None or all(os.path.isfile(x) for x in out), out
+    return out
 
 
 def stored_words(db, checker):
-    """[(table, column, word)] of every word the layer holds that none of its column's items holds, in order."""
+    """[(table, column, word)] of every word the layer holds that none of its column's items holds, in order. A word
+    column the layer's table lacks holds no word: it is skipped, never selected (a double-quoted name SQLite finds no
+    column for is read as that string).
+
+    PRE: db is an open connection; checker is a Checker.
+    POST: each (table, column) is a word column of WORDS that the layer's table has, and its word is no word of the
+    column's items."""
+    assert isinstance(db, sqlite3.Connection) and isinstance(checker, Checker), (db, checker)
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    have = {t: {r[1] for r in db.execute(f'PRAGMA table_info("{t}")')} for t in tables}
     out = []
     for (tbl, col) in sorted(WORDS):
-        if tbl not in tables:
+        if tbl not in tables or col not in have[tbl]:
             continue
         for (w,) in db.execute(f'SELECT DISTINCT "{col}" FROM "{tbl}" WHERE "{col}" IS NOT NULL ORDER BY 1'):
             if not (isinstance(w, str) and checker.ok(tbl, col, w)):
                 out.append((tbl, col, w))
+    assert all((t, c) in WORDS and c in have[t] for t, c, _ in out), out
     return out
 
 
 def migrate(path, got, version, checker, schema=None, migrations=None):
     """The layer at user_version `got` taken to `version` in place, in one transaction, after a backup copy beside it
     (<layer>.user_version-<got>, SQLite's backup). Every table T moves aside to v1_T, gains the columns of the new T it
-    lacks, the step's script runs over the v1_ tables, the DDL runs, every row is copied column by column and the v1_
+    lacks, the steps' scripts run over the v1_ tables in order (migration), the DDL runs, every row is copied column by column and the v1_
     tables are dropped; the foreign keys and every word are checked against the installed domains (`checker`) before
     COMMIT. A word none of its column's items holds, which the step does not rename, is refused by name
     (migration-word-unknown) and the layer is left as it was; so is a store with no step to `version` (schema-other),
-    and a table of the old layer the new DDL has no place for (schema-refused)."""
-    script = migration(got, version, migrations)
-    if script is None:
+    and a table of the old layer the new DDL has no place for (schema-refused).
+
+    PRE: `got` is the layer's user_version as read; a `got` no chain of steps takes to `version` is refused (schema-other)
+    before anything is written.
+    POST: the layer at `version` (or left to the writer that migrated it meanwhile), its word_check and store_domain the
+    installed domains' (`checker`) for the word columns `version` holds, its backup beside it; or a Refusal and
+    the layer as it was."""
+    scripts = migration(got, version, migrations)
+    if scripts is None:
         raise Refusal("schema-other", f"{path}: user_version {got}, this writer writes {version} and has no migration from {got}")
-    with open(script, encoding="utf-8") as f:
-        step = f.read()
+    steps = []
+    for script in scripts:
+        with open(script, encoding="utf-8") as f:
+            steps.append(f.read())
     with open(schema or SCHEMA_SQL, encoding="utf-8") as f:
         ddl = f.read()
     new = sqlite3.connect(":memory:")
@@ -966,8 +1007,9 @@ def migrate(path, got, version, checker, schema=None, migrations=None):
                 for c, ty in cols[t]:
                     if c not in have:
                         db.execute(f'ALTER TABLE "v1_{t}" ADD COLUMN "{c}" {ty}')
-            for stmt in _statements(step):
-                db.execute(stmt)
+            for step in steps:   # the steps in order
+                for stmt in _statements(step):
+                    db.execute(stmt)
             left = [t for t in old if t not in tables and
                     db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (f"v1_{t}",)).fetchone()]
             if left:
@@ -988,6 +1030,9 @@ def migrate(path, got, version, checker, schema=None, migrations=None):
                 t, c, w = unknown[0]
                 raise Refusal("migration-word-unknown", f"{path}: {t}.{c} holds the word {w!r}, which no item of "
                               f"{checker.describe(t, c)} holds and no migration from {got} renames")
+            held = {(t, c) for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+                    for (c,) in db.execute(f'SELECT name FROM pragma_table_info("{t}")').fetchall()}
+            _words(db, checker.domains, checker, held)   # checked against the installed domains, for the columns this version holds
             db.execute(f"PRAGMA user_version = {version}")
             db.execute("COMMIT")
         except BaseException:
@@ -1040,15 +1085,23 @@ def _open_layer(path, version, checker=None, schema=None):
     return db
 
 
-def _words(cur, domains, checker):
+def _words(cur, domains, checker, columns=None):
     """The domains the words were checked against, and the items of each word column (the layer holds the ones of its
-    last write)."""
+    last write).
+
+    PRE: columns is None (every word column the checker knows: a layer at this code's schema) or a set of (table, column)
+    pairs the layer holds.
+    POST: store_domain is the domains' versions; word_check holds the checker's items of each word column, only those of
+    `columns` when it is given (a layer migrated to an older version has no row for a column it does not hold)."""
+    if columns is not None and not all(isinstance(c, tuple) and len(c) == 2 for c in columns):
+        raise ValueError(f"_words: columns are (table, column) pairs, not {columns!r}")
     cur.execute("DELETE FROM word_check")
     cur.execute("DELETE FROM store_domain")
     for dom in sorted(domains.version):
         cur.execute("INSERT INTO store_domain (domain, version) VALUES (?, ?)", (dom, domains.version[dom]))
     for tbl, col, dom, item in checker.rows():
-        cur.execute("INSERT INTO word_check (tbl, col, domain, item) VALUES (?, ?, ?, ?)", (tbl, col, dom, item))
+        if columns is None or (tbl, col) in columns:
+            cur.execute("INSERT INTO word_check (tbl, col, domain, item) VALUES (?, ?, ?, ?)", (tbl, col, dom, item))
 
 
 def _plugin(cur, p):
@@ -1057,11 +1110,15 @@ def _plugin(cur, p):
     return row[0] if row else None
 
 
-def put(rec, *, scope, offer, host_class, contract_dir, root=None, schema=None):
+def put(rec, *, scope, offer, host_class, depth, under_load, contract_dir, root=None, schema=None):
     """One record into the scope's layer, in one transaction: the layer's record of the same shadow key (sha256, format,
     uri, offer, host_class) is replaced whole. `offer` and `host_class` are the key's other words; the name of the record
-    is its probe file's name without `.<offer>.probe.json`. A missing layer is created from the DDL. A refusal writes
-    nothing, not even the file."""
+    is its probe file's name without `.<offer>.probe.json`. `depth` and `under_load` are the marks of the run that measured
+    it (section 3.11). A missing layer is created from the DDL. A refusal writes nothing, not even the file.
+
+    PRE: depth is a word of QUALIFICATION_DEPTHS (else word-unknown) and under_load is 0 or 1 (else field-type), checked
+    with the key's words before anything is read or written.
+    POST: the layer's record of the key is this one, with its marks; or a Refusal and the layer as it was."""
     path = layer_path(scope, root)
     schema = schema or SCHEMA_SQL
     version = schema_version(schema)
@@ -1069,9 +1126,11 @@ def put(rec, *, scope, offer, host_class, contract_dir, root=None, schema=None):
     checker = Checker(domains)
     label = "record"
     em = Emitter(checker, label)
-    for col, word in (("offer", offer), ("host_class", host_class)):
+    for col, word in (("offer", offer), ("host_class", host_class), ("depth", depth)):
         if not isinstance(word, str) or not checker.ok("record", col, word):
             em.refuse("word-unknown", col, f"{word!r} is no word of {checker.describe('record', col)}")
+    if type(under_load) is not int or under_load not in (0, 1):
+        em.refuse("field-type", "under_load", f"{under_load!r} is not 0 or 1")
     if not isinstance(rec, dict):
         em.refuse("field-type", "", "expected an object")
     em, rows = parse_record(checker, label, rec)
@@ -1080,7 +1139,7 @@ def put(rec, *, scope, offer, host_class, contract_dir, root=None, schema=None):
     pf = r["probe_file"]
     if os.path.basename(pf) != pf or not pf.endswith(suffix) or pf == suffix:
         em.refuse("file-name", "probe.file", f"{pf!r}: the name is <name>{suffix}")
-    extra = dict(set_id=None, host_class=host_class, offer=offer, name=pf[: -len(suffix)])
+    extra = dict(set_id=None, host_class=host_class, offer=offer, name=pf[: -len(suffix)], depth=depth, under_load=under_load)
     outdir = os.path.dirname(os.path.abspath(path))
     if os.path.exists(path):
         db = _open_layer(path, version, checker, schema)
