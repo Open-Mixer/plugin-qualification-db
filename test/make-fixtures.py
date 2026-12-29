@@ -89,7 +89,8 @@ def rec(key, offer, cls, cells, set=None, pkg=None, adapter_code=None, cell_code
     offered: the record has a tier_offered row (a tier the plugin is offered on); tier: the tier of the record's set
     (record_set.tier); measured: its set's measurement date (record_set.measured); reasons: the (rating, code) of the
     omx-clap-host verdict's reasons; steps: the run's (step, result) in order; verdict_measured: that verdict's measured; history: the adjust blocks, each
-    (host class, [(host, measured word, adjusted word or None)]); depth, under_load: the run's marks (user_version 6)."""
+    (host class, [(host, measured word, adjusted word or None)], and 1 or 0 for a summary that counts a crash or none:
+    no summary without it); depth, under_load: the run's marks (user_version 6)."""
     bpath = bpath or key[2].split(":")[-1] + (".clap" if key[1] == "clap" else ".so")
     return dict(key=key, offer=offer, cls=cls, cells=cells, set=set, pkg=pkg, adapter_code=adapter_code,
                 cell_code=cell_code, verdict_rating=verdict_rating, bpath=bpath, files=files or [(bpath, key[0])],
@@ -210,12 +211,14 @@ def build(path, layer, records, version=VERSION, adapter_code_override=None, fil
                       "VALUES (?, 0, NULL, ?, 'rtSafety', ?, ?)", (rid, o, rating, code))
         for o, (step, result) in enumerate(r["steps"]):
             c.execute("INSERT INTO run_step (record_id, ord, step, result) VALUES (?, ?, ?, ?)", (rid, o, step, result))
-        for h, (klass, verdicts) in enumerate(r["history"]):
-            c.execute("INSERT INTO record_history (record_id, ord, host_class, file, at, found) VALUES (?, ?, ?, 'history', "
-                      "'2026-11-28T00:00:00Z', 1)", (rid, h, klass))
+        for h, (klass, verdicts, *crashed) in enumerate(r["history"]):
+            summary = (crashed[0], 0) if crashed else (None, None)
+            c.execute("INSERT INTO record_history (record_id, ord, host_class, file, at, found, summary_crashed, "
+                      "summary_raises_xruns) VALUES (?, ?, ?, 'history', '2026-11-28T00:00:00Z', 1, ?, ?)", (rid, h, klass) + summary)
             for o, (host, measured_word, adjusted) in enumerate(verdicts):
+                move = ("none", "history.no-change") if measured_word == adjusted else ("demote", "history.crashed")
                 c.execute("INSERT INTO history_verdict (record_id, history_ord, ord, host, measured, adjusted, move, reason) "
-                          "VALUES (?, ?, ?, ?, ?, ?, 'demote', 'history.crashed')", (rid, h, o, host, measured_word, adjusted))
+                          "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (rid, h, o, host, measured_word, adjusted) + move)
         c.execute("INSERT INTO verdict VALUES (?, 1, 'openmixer-console', 1, 'qualified', 1, 'in-process', "
                   "'declaration', 'probe.crashed')", (rid,))
         for o, ce in enumerate(r["cells"]):
@@ -320,6 +323,14 @@ def build_numbers(path):
     for i, v in enumerate(NUMBERS):
         c.execute("UPDATE cell SET latency_ms = ? WHERE record_id = 1 AND ord = ?", (v, i))
     c.commit(); c.close()
+
+WIDE = 60       # test_reader.c's WIDE: the plugins of base-wide.sqlite, each with a claim at ten cells
+
+def build_wide(path):
+    """A base of many plugins, so that what a read for one of them steps over can be told from what the layer holds."""
+    build(path, 0, [rec(("%064x" % i, "clap", "urn:wide-%d" % i), "default", "x86-64", set="fedora44-48000-256",
+                        cells=[cell(rate, 32 << k, (1.0, 95, 2.0), (1, 2), (3, 4)) for rate in (48000, 96000) for k in range(5)])
+                    for i in range(WIDE)])
 
 def build_nonfinite(path, table_sql):
     """A store holding a REAL that is not finite (SQLite keeps 1e999 as Infinity): the reader must refuse it by name."""
@@ -535,6 +546,8 @@ def at_version_2(src, dst):
 # expected words in the uri: urn:pin-<case>. The ratings are the qualification domain's (suitable, unsuitable, unknown),
 # which the fixture contract does not hold: verdict.rating and reason.code are left out of this fixture's word check ----
 OWN = "hosting.rt-safety.own-threads"
+FAULT_RUN = ("conditional", "hosting.rt-safety.violations-in-run")
+FAULT_NOTES = ("conditional", "hosting.rt-safety.violations-under-notes")
 PINS = [
     ("suitable", "suitable", (), ()),
     ("conditional-groupable", "conditional", (("conditional", OWN),), ()),
@@ -550,6 +563,15 @@ PINS = [
     ("unsuitable-pool", "unsuitable", (), (("pool", "cores"),)),
     ("conditional-isolated-step", "conditional", (("conditional", "hosting.rt-safety.allocations"),), (("isolated", "isolated"),)),
     ("unknown-isolated-step", "unknown", (), (("isolated", "isolated"),)),
+    # the plugins pqdb_own_chain_of is asked about: a real-time fault in the audio call, alone or beside another reason
+    ("fault-run", "conditional", (FAULT_RUN,), (("isolated", "isolated"),)),
+    ("fault-both-and-groupable", "conditional", (FAULT_RUN, FAULT_NOTES, ("conditional", OWN), ("suitable", "hosting.lifecycle.ok")), ()),
+    ("fault-and-other", "conditional", (FAULT_RUN, ("conditional", "hosting.rt-safety.allocations")), ()),
+    ("fault-and-unknown", "conditional", (FAULT_RUN, ("unknown", "hosting.lifecycle.not-run")), ()),
+    ("fault-and-unsuitable", "conditional", (FAULT_RUN, ("unsuitable", "hosting.lifecycle.crashed")), ()),
+    ("fault-refused-step", "conditional", (FAULT_RUN,), (("isolated", "refused"),)),
+    ("fault-unsuitable", "unsuitable", (FAULT_RUN,), ()),
+    ("fault-unknown-verdict", "unknown", (FAULT_RUN,), (("isolated", "isolated"),)),
 ]
 X86_CLASS, PI_CLASS = "x86_64/5-8/2.5-3.5GHz", "aarch64/4/2-2.5GHz"
 # the history adjustment (adjust --history): (case, blocks), each block (host class, [(host, measured, adjusted)])
@@ -560,6 +582,15 @@ ADJUSTED = [
     ("adjusted-latest", ((X86_CLASS, (("omx-clap-host", "in-process", "refused"),)), (X86_CLASS, (("omx-clap-host", "in-process", "isolated"),)))),
     ("adjusted-other-host", ((X86_CLASS, (("openmixer-console", "in-process", "refused"),)),)),
 ]
+# the same over a plugin isolated for real-time faults only: each block as rec() takes it
+SAME, MOVED = ("omx-clap-host", "isolated", "isolated"), ("omx-clap-host", "in-process", "isolated")
+FAULT_HISTORY = [
+    ("fault-history-crash", ((X86_CLASS, (SAME,), 1),)),
+    ("fault-history-moved", ((X86_CLASS, (MOVED,), 0),)),
+    ("fault-history-nothing", ((X86_CLASS, (SAME,), 0),)),
+    ("fault-history-no-record", ((X86_CLASS, (SAME,)),)),
+    ("fault-history-crash-forgotten", ((X86_CLASS, (SAME,), 1), (X86_CLASS, (SAME,), 0))),
+]
 def pins_records():
     out = []
     for n, (case, rating, reasons, steps) in enumerate(PINS):
@@ -569,6 +600,15 @@ def pins_records():
     for n, (case, blocks) in enumerate(ADJUSTED):
         out.append(rec(("b%x" % (n + 1) * 32, "clap", "urn:pin-" + case), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
                        set="fedora44-48000-256", verdict_rating="suitable", layout=("omx-layout/1", sha("c")), history=blocks))
+    for n, (case, blocks) in enumerate(FAULT_HISTORY):
+        out.append(rec(("c%x" % (n + 1) * 32, "clap", "urn:pin-" + case), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
+                       set="fedora44-48000-256", verdict_rating="conditional", layout=("omx-layout/1", sha("c")), reasons=(FAULT_RUN,),
+                       history=blocks))
+    out.append(rec(("a5" * 32, "clap", "urn:pin-fault-not-measured"), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
+                   set="fedora44-48000-256", verdict_rating="conditional", layout=("omx-layout/1", sha("c")), reasons=(FAULT_RUN,),
+                   steps=(("isolated", "isolated"),), verdict_measured=0))
+    out.append(rec(("a6" * 32, "clap", "urn:pin-fault-no-layout"), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
+                   set="fedora44-48000-256", verdict_rating="conditional", reasons=(FAULT_RUN,)))
     out.append(rec(("a1" * 32, "clap", "urn:pin-not-measured"), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
                    set="fedora44-48000-256", verdict_rating="suitable", layout=("omx-layout/1", sha("c")), verdict_measured=0))
     out.append(rec(("a2" * 32, "clap", "urn:pin-unpinnable"), "default", "x86-64", [cell(48000, 256, (1.0, 95, 2.0), (1, 2), (3, 4))],
@@ -582,6 +622,7 @@ def main(out):
     p = lambda n: os.path.join(out, n)
     build(p("base.sqlite"), 0, BASE)
     build(p("pins.sqlite"), 0, pins_records(), unchecked={("verdict", "rating"), ("reason", "code")})
+    build(p("pins-user.sqlite"), 1, [dict(r, set=None) for r in pins_records()], unchecked={("verdict", "rating"), ("reason", "code")})
     build(p("user.sqlite"), 1, USER)
     at_version_1(p("user.sqlite"), p("user-v1.sqlite"))
     # the later dated builds wrote the DDL of 2 at user_version 1 (a device's layer): the same rows, at 1
@@ -600,6 +641,8 @@ def main(out):
     build(p("user-next.sqlite"), 1, USER, version=VERSION + 1)
     build(p("base-v0.sqlite"), 0, BASE, version=0)
     build(p("base-bad-adapter-code.sqlite"), 0, BASE, adapter_code_override="omx-clap-host.signal-SIGBUS")
+    # a kind's parameter is its x-param (W4): no-jack-client-7 is a code under contract-param-moved alone
+    build(p("base-param-moved-code.sqlite"), 0, BASE, adapter_code_override="omx-clap-host.no-jack-client-7")
     # the hosting columns are checked like any other (section 3.4): in each of the three mixed columns and the hosting-only
     # one, a hosting word of the package opens, a hosting word no package holds is refused, and so is any other unknown word
     extra = {"verdict": "UPDATE verdict SET deciding = '%s' WHERE record_id = 1 AND ord = 1",
@@ -616,6 +659,7 @@ def main(out):
     c = sqlite3.connect(p("base-bad-rating.sqlite"))
     c.execute("UPDATE verdict SET rating = 'excellent' WHERE record_id = 1 AND ord = 0")
     c.commit(); c.close()
+    build_wide(p("base-wide.sqlite"))
     build(p("user-filler.sqlite"), 1, USER, filler=True)
     hot_journal(p("user-filler.sqlite"), p("user-hot.sqlite"))
     # the scopes: the system layer, the home's layer and a decoy under an XDG_DATA_HOME

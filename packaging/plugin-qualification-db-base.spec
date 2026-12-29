@@ -21,8 +21,8 @@
 %global qual_dir %{_datadir}/omx/qualification
 
 Name: plugin-qualification-db-base
-Version: 0.2.1
-Release: 2026112803%{?dist}
+Version: 0.2.2
+Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 Summary: The qualification layer of plugin-db: records of OpenMixer plugin sets
 # the upgrade path from plugin-qualification-records (omx-contract docs/naming.md, rule 6): the bound is above every
 # version records ever had (0.1.x and the date versions up to 2026111001), which sort above this package's own
@@ -43,16 +43,16 @@ BuildRequires: libomx-contract-domain-devel
 BuildRequires: omx-contract-devel
 # <plugin-db/pin.h>: the rehash of a user layer from 3 to 4 (spec section 3.8)
 BuildRequires: plugin-db-devel
+# <plugin-hostd-protocol/surface.h>: phd_utf8_valid, the one check of UTF-8, which the writer reads a record's text with
+BuildRequires: plugin-hostd-protocol-devel
 # <plugin-hostd/pqdb.h>, the interface the reader implements: plugin-hostd's, its consumer's (owner ruling 2026-12-17,
 # plugin-hostd#26, #10 here), so plugin-hostd builds on no package of this source and the release cycle between them is gone
 BuildRequires: plugin-hostd-devel
 BuildRequires: pkgconfig(libcrypto)
 # tools/records-db.py: the base database, its words checked against the owners' domains at the releases that publish them
 BuildRequires: python3-jsonschema
-# qualification is plugin-qualification's domain (QUALIFICATION_DEPTHS, the record's depth, since user_version 6),
-# machine plugin-hostd's, probe plugin-hostd-protocol's
+# the words of the records: qualification and machine are plugin-qualification's domains, probe plugin-hostd-protocol's
 BuildRequires: plugin-qualification-contract
-BuildRequires: plugin-hostd-contract
 BuildRequires: plugin-hostd-protocol-contract
 BuildRequires: plugin-db-contract
 BuildRequires: omx-clap-contract
@@ -82,8 +82,10 @@ and finds the CLAP plugins of /usr/lib64/clap once it says
 %package -n libplugin-qualification-db
 Summary: Reader of the OpenMixer qualification store
 Requires: sqlite-libs >= 3.37.0
-# every open checks the store's words against the qualification domain, record.depth's QUALIFICATION_DEPTHS among them
+# every open checks the store's words against the qualification and the machine domain, both plugin-qualification's
 Requires: plugin-qualification-contract
+# the probe words of the store and the pin verdicts it answers with (PIN_VERDICTS, read at open) are plugin-hostd-protocol's
+Requires: plugin-hostd-protocol-contract
 
 %description -n libplugin-qualification-db
 The C library that reads the qualification store: the base database of
@@ -135,6 +137,9 @@ Requires: python3
 Requires: python3-jsonschema
 Requires: sqlite-libs >= 3.37.0
 Requires: plugin-qualification-db-schema = %{version}-%{release}
+# put requires --depth and --under-load since 0.2.0, and these pass them from 0.26.2 on (tools/sets.py WRITER_CALLERS)
+Conflicts: plugin-qualify < 0.26.2
+Conflicts: plugin-qualification < 0.26.2
 
 %description -n plugin-qualification-db-write
 plugin-qualification-db-write put reads one qualification record on standard
@@ -217,6 +222,17 @@ done
 %{_mandir}/man1/plugin-qualification-db-write.1*
 
 %changelog
+* Wed Dec 23 2026 Pau Aliagas <linuxnow@gmail.com> - 0.2.2-1
+- The owner of the machine domain is plugin-qualification: no build needs
+  plugin-hostd-contract.
+- The contract ratchet runs in the one-command form of omx-contract 0.32.0;
+  restated-words counts 30.
+- The version is raised so the new build sorts above the served
+  0.2.1-2026112803.
+- plugin-qualification-db-write conflicts with plugin-qualify and
+  plugin-qualification before 0.26.2: they do not pass the --depth and
+  --under-load that put requires, so every scan beside it stored nothing.
+
 * Fri Dec 18 2026 Pau Aliagas <linuxnow@gmail.com> - 0.2.1-1
 - Release of the wave merged on devel.
 - The rpi5 zynthian-vangelis-fill-1220 records (48000/128, 48000/256,

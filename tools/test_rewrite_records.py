@@ -362,8 +362,9 @@ class Corpus(unittest.TestCase):
         self.assertEqual(bad[:3], [], f"{len(bad)} records are not in the form")
         # the migration's sets but the rpi5 one (8740 CLAP, 2350 LV2), the 22 reference sets (19,228, 5170),
         # fedora44-192000-128 (88, 32), the Raspberry Pi re-measure (0, 4), and the rpi5 measurement of 2026-11-06 one set
-        # per cell (1305, 4019: its 522 and 1341 records split, four LV2 record cells retired beside the re-measure)
-        self.assertEqual((clap, lv2), (8740 + 19228 + 88 + 1305, 2350 + 5170 + 32 + 4 + 4019))
+        # per cell (1305, 4019: its 522 and 1341 records split, four LV2 record cells retired beside the re-measure), and
+        # the Raspberry Pi fill of the plugins no record covered, zynthian-vangelis-fill-1220 at three cells (216, 540)
+        self.assertEqual((clap, lv2), (8740 + 19228 + 88 + 1305 + 216, 2350 + 5170 + 32 + 4 + 4019 + 540))
 
     def test_every_key_is_the_sha256_of_its_binary_entry_and_every_list_is_in_byte_order(self):
         for c, s in sets():

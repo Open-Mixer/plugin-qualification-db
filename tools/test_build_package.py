@@ -23,11 +23,12 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-# the version and release the spec carries today: a build at them changes nothing the test does not expect
+# the version the spec carries today: a build at it changes nothing the test does not expect
 with open(os.path.join(ROOT, "packaging", "plugin-qualification-db-base.spec")) as _f:
     _spec = _f.read().splitlines()
 VERSION = next(l.split()[1] for l in _spec if l.startswith("Version:"))
-RELEASE = next(l.split()[1].split("%")[0] for l in _spec if l.startswith("Release:"))
+# owner 2026-12-21: the house standard Release, a republish's build number, else 1 (tools/sets.py RELEASE_FORM)
+RELEASE_LINE = "Release: %{?omx_build}%{!?omx_build:1}%{?dist}"
 DATA = os.path.join(HERE, "testdata")
 RUN = os.path.join(DATA, "run")
 CELLS = {"48000-512": "48000/512", "96000-256": "96000/256"}
@@ -84,11 +85,10 @@ class BuildPackage(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def build(self, *args, version=VERSION, release=RELEASE, rc=0):
+    def build(self, *args, version=VERSION, rc=0):
         env = dict(os.environ, PATH=DATA + os.pathsep + os.environ["PATH"])
         r = subprocess.run(["bash", os.path.join(self.tree, "tools", "build-package.sh"), *args,
-                            "--provenance", os.path.join(DATA, "provenance.json"), "--version", version,
-                            "--release", release],
+                            "--provenance", os.path.join(DATA, "provenance.json"), "--version", version],
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
         return r
@@ -110,9 +110,10 @@ class BuildPackage(unittest.TestCase):
         text = self.spec_text()
         for n in names:
             self.assertNotIn(n, text)
-        # the one relation is the renamed records package's upgrade path (tools/sets.py upgrade_path)
+        # the relations are the renamed records package's upgrade path and the writer's older callers (tools/sets.py)
         self.assertEqual([l for l in text.split("\n") if re.match(r"(Provides|Obsoletes|Conflicts):", l)
-                          and not sets.upgrade_path(sets.UPGRADE_PATH_RPM, l.split(":", 1)[0], l.split(":", 1)[1])], [])
+                          and not sets.upgrade_path(sets.UPGRADE_PATH_RPM, l.split(":", 1)[0], l.split(":", 1)[1])
+                          and not sets.refuses_old_callers(sets.OLD_CALLERS_RPM, l.split(":", 1)[0], l.split(":", 1)[1])], [])
 
     def read(self, *path):
         with open(os.path.join(self.tree, *path), encoding="utf-8") as f:
@@ -175,20 +176,20 @@ class BuildPackage(unittest.TestCase):
     def test_the_version_goes_where_it_lives(self):
         # a version the tree does not hold yet, so that the changelog gets a new top entry (0.2.0 was one until the tree
         # itself went to 0.2.0)
-        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", version="0.99.0",
-                       release="2026120101")
-        self.assertIn("\nVersion: 0.99.0\nRelease: 2026120101%{?dist}\n", self.spec_text())
+        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", version="0.99.0")
+        self.assertIn(f"\nVersion: 0.99.0\n{RELEASE_LINE}\n", self.spec_text())
         self.assertTrue(self.read("debian", "changelog").startswith("plugin-qualification-db (0.99.0) unstable"))
         self.assertIn("debian/changelog: the top entry now names 0.99.0", r.stderr)
         self.assertEqual(sets.problems(self.tree), [])
 
-    def test_a_dated_version_or_an_undated_release_is_refused(self):
-        """#81: the date stamp is --release, never --version; nothing is written on a refusal."""
+    def test_a_dated_version_or_a_release_stamp_is_refused(self):
+        """#81: a date is never --version; owner 2026-12-21: the Release is the standard form, so --release, the date
+        stamp it once took, is refused by name. Nothing is written on a refusal."""
         spec_before = self.spec_text()
         r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", version="2026120101", rc=2)
         self.assertIn("--version 2026120101 is not 0.MAJOR.MINOR", r.stderr)
-        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", release="1", rc=2)
-        self.assertIn("--release 1 is not YYYYMMDDXX", r.stderr)
+        r = self.build("--from-run", RUN, "--set", "fedora44", "--host-class", "x86-64", "--release", "2026120101", rc=2)
+        self.assertIn("--release: the Release is %{?omx_build}%{!?omx_build:1}%{?dist}", r.stderr)
         self.assertEqual(self.spec_text(), spec_before)
 
     def test_a_class_with_no_architecture_is_refused(self):

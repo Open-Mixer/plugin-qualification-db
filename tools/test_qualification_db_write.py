@@ -9,21 +9,26 @@ refusal by its exact name.
 
 The words come from the owners' contract documents as their packages install them (TEST ONLY, the writer reads no
 variable for it): tools/installed_contract.py assembles a contract directory from OMX_CONTRACT_PATH, else the installed
-contract directory (plugin-qualification-contract, plugin-hostd-contract, plugin-hostd-protocol-contract, plugin-db-contract,
-omx-clap-contract); a domain not installed skips the tests that need the words, naming its package, and a CI run that
-skips is red. The fixture records are records of records/, in the section 3.7 form the rewrite of records/ gives
-them (a CLAP record's relative binary.path and its hostExtensions).
+contract directory (plugin-qualification-contract, plugin-hostd-protocol-contract, plugin-db-contract, omx-clap-contract);
+a domain not installed skips the tests that need the words, naming its package, and a CI run that skips is red. The
+fixture records are records of records/, in the section 3.7 form the rewrite of records/ gives them (a CLAP record's
+relative binary.path and its hostExtensions).
 """
 import contextlib
 import copy
+import errno
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -846,6 +851,166 @@ class Delete(Layer):
         self.assertEqual(cm.exception.name, "field-type")
 
 
+class TwoWriters(Layer):
+    """Two writers that both find no layer (section 6.1): the one that comes second writes into the layer the first one
+    placed, and no record of either is lost. The other writer runs whole inside the first one's call, at the one moment
+    that matters, so nothing here depends on chance."""
+
+    @contextlib.contextmanager
+    def beside(self, other):
+        """`other`, the whole write of another writer, runs once the writer under test has found no layer, before it makes
+        its own"""
+        real, ran = tempfile.mkstemp, []
+
+        def mkstemp(*args, **kw):
+            if not ran:
+                ran.append(True)
+                other()
+            return real(*args, **kw)
+
+        with mock.patch.object(q.tempfile, "mkstemp", mkstemp):
+            yield
+        self.assertTrue(ran, "the other writer never ran: the case proves nothing")
+
+    @staticmethod
+    def no_hard_links():
+        """a file system that has none, as FAT refuses them"""
+        return mock.patch.object(q.os, "link", side_effect=PermissionError(errno.EPERM, "Operation not permitted"))
+
+    def put_other(self):
+        rec, offer = self.other_offer()
+        self.put(rec, offer=offer)
+
+    def no_figures(self, uri="urn:another-plugin"):
+        q.put_no_figures(scope="user", format="clap", uri=uri, host="omx-clap-host", reason="probe.crashed",
+                         files=[("lib/a.so", "a" * 64)], at="2026-01-01T00:00:00Z", contract_dir=contract_dir(), root=self.root)
+
+    def holds(self, records, figureless):
+        self.assertEqual(self.rows("SELECT (SELECT count(*) FROM record), (SELECT count(*) FROM no_figures)"),
+                         [(records, figureless)], "a record a writer called written is lost")
+        self.assertEqual(self.rows("PRAGMA integrity_check"), [("ok",)])
+        self.assertEqual(os.listdir(self.root), [q.LAYER_FILE], "a file of a writer was left behind")
+
+    def test_two_puts_keep_both_records(self):
+        with self.beside(self.put_other):
+            self.put()
+        self.holds(2, 0)
+
+    def test_a_put_and_a_check_with_no_figures_keep_both(self):
+        for first, second in ((self.put, self.no_figures), (self.no_figures, self.put)):
+            with self.subTest(second.__name__):
+                with self.beside(first):
+                    second()
+                self.holds(1, 1)
+                shutil.rmtree(self.root)
+
+    def test_a_refused_put_leaves_the_layer_made_meanwhile(self):
+        with self.beside(self.put_other):
+            with self.assertRaises(q.Refusal) as cm:
+                self.put(self.edited(Command.dot_dot))
+        self.assertEqual(cm.exception.name, "schema-refused")
+        self.holds(1, 0)
+
+    def test_without_hard_links_the_layer_is_made_and_one_made_meanwhile_kept(self):
+        with self.no_hard_links():
+            self.put()
+            self.holds(1, 0)
+            shutil.rmtree(self.root)
+            with self.beside(self.put_other):
+                self.put()
+        self.holds(2, 0)
+
+
+@contextlib.contextmanager
+def held(path, begin, seconds=None):
+    """`path` held by another program: a connection of its own with the transaction `begin` open, for the whole block or
+    for `seconds`. A test reads the file's bytes before and after the block, never within: closing the descriptor would
+    drop the lock (POSIX)."""
+    other = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    timer = threading.Timer(seconds, other.rollback) if seconds else None
+    try:
+        other.execute(begin)
+        if timer:
+            timer.start()
+        yield
+    finally:
+        if timer:
+            timer.join()
+        other.close()
+
+
+def content(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+class LockedLayer(Layer):
+    """A layer another program holds (section 6.1): a writer waits for it, BUSY_S and no longer, and then refuses by the
+    name the reader and the C writer have for it, qualification-db.busy; the layer is as it was. A layer of an older
+    version is copied and migrated first, and a lock met there has the same name."""
+
+    LOCKS = ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE")
+
+    def writes(self):
+        """every write of the writer, by its name"""
+        rec, offer = self.other_offer()
+        return {"put": lambda: self.put(rec, offer=offer), "put_no_figures": lambda: TwoWriters.no_figures(self),
+                "delete": lambda: q.delete(scope="user", root=self.root, contract_dir=contract_dir(), **Delete.key(self))}
+
+    def test_a_layer_that_stays_locked_is_refused_by_that_name(self):
+        self.put()
+        for version in (q.schema_version(), 1):
+            with contextlib.closing(sqlite3.connect(self.db)) as db:
+                db.execute(f"PRAGMA user_version = {version}")
+            before = content(self.db)
+            for begin in self.LOCKS:
+                for name, write in self.writes().items():
+                    with self.subTest(version=version, lock=begin, write=name):
+                        with mock.patch.object(q, "BUSY_S", 0.1, create=True), held(self.db, begin):
+                            with self.assertRaises(q.Refusal) as cm:
+                                write()
+                        self.assertEqual(cm.exception.name, "qualification-db.busy", str(cm.exception))
+                        self.assertIn(self.db, str(cm.exception))
+                        self.assertEqual(content(self.db), before, "a refused write changed the layer")
+                        self.assertLessEqual(set(os.listdir(self.root)), {q.LAYER_FILE, q.LAYER_FILE + ".user_version-1"})
+
+    def test_a_write_waits_for_the_writer_that_holds_the_layer(self):
+        self.put()
+        for begin in self.LOCKS:
+            for name, write in self.writes().items():
+                with self.subTest(lock=begin, write=name):
+                    with mock.patch.object(q, "BUSY_S", 30.0, create=True), held(self.db, begin, 0.3):
+                        write()
+        self.assertEqual(self.rows("SELECT count(*) FROM record"), [(1,)])      # the other offer's; the first is deleted
+        self.assertEqual(self.rows("SELECT count(*) FROM no_figures"), [(1,)])
+
+    def test_a_layer_that_lacks_its_tables_is_unreadable_by_name(self):
+        self.put()
+        with contextlib.closing(sqlite3.connect(self.db)) as db:
+            for (t,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name <> 'store_info'").fetchall():
+                db.execute(f'DROP TABLE "{t}"')
+            db.commit()
+        for name, write in self.writes().items():
+            with self.subTest(name):
+                with self.assertRaises(q.Refusal) as cm:
+                    write()
+                self.assertEqual(cm.exception.name, "qualification-db.unreadable", str(cm.exception))
+                self.assertIn(self.db, str(cm.exception))
+
+    def test_a_directory_that_cannot_be_made_is_refused_by_name(self):
+        with open(os.path.join(self.tmp, "file"), "w", encoding="utf-8"):
+            pass
+        self.root = os.path.join(self.tmp, "file", "qualification")
+        for name, write in self.writes().items():
+            if name == "delete":    # a layer that is not there holds no record of the key
+                continue
+            with self.subTest(name):
+                with self.assertRaises(q.Refusal) as cm:
+                    write()
+                self.assertEqual(cm.exception.name, "file-unwritable", str(cm.exception))
+                self.assertIn(self.root, str(cm.exception))
+
+
 COMMAND = os.path.join(HERE, "plugin-qualification-db-write")
 
 
@@ -979,6 +1144,115 @@ class Migration(unittest.TestCase):
         self.assertEqual(cm.exception.name, "migration-word-unknown")
         self.assertIn("reason.code holds the word 'hosting.memory.renamed-away'", str(cm.exception))
         self.assertEqual(self.dump(), before)
+
+    def migrate(self):
+        """the migration as the writer calls it once it has read the layer's version"""
+        q.migrate(self.db, 1, q.schema_version(), q.Checker(q.Domains(contract_dir())))
+
+    def files(self):
+        return sorted(os.listdir(self.root))
+
+    BACKUP = q.LAYER_FILE + ".user_version-1"
+
+    def test_a_layer_another_process_migrates_meanwhile_keeps_its_backup(self):
+        """Another process takes the layer to today's version after this one read the old one: before this one's copy, and
+        between its copy and its own migration. The backup is the older layer, whole, and the layer is as that process
+        left it."""
+        self.layer()
+        old = self.dump()
+        self.open_it()                              # the other process, whole
+        done = self.dump()
+        self.migrate()
+        self.assertEqual(self.dump(os.path.join(self.root, self.BACKUP)), old, "the backup is not the older layer")
+        self.assertEqual(self.dump(), done)
+        self.assertEqual(self.files(), [q.LAYER_FILE, self.BACKUP])
+        for f in self.files():
+            os.unlink(os.path.join(self.root, f))
+        self.layer()
+        real, ran = os.replace, []
+
+        def replace(*args, **kw):
+            real(*args, **kw)
+            if not ran:
+                ran.append(True)
+                self.open_it()
+
+        with mock.patch.object(q.os, "replace", replace):
+            self.migrate()
+        self.assertTrue(ran, "the other process never ran: the case proves nothing")
+        self.assertEqual(self.dump(os.path.join(self.root, self.BACKUP)), old, "the backup is not the older layer")
+        self.assertEqual(self.dump(), done)
+        self.assertEqual(self.files(), [q.LAYER_FILE, self.BACKUP])
+
+    def test_a_layer_of_another_user_is_refused_and_left_alone(self):
+        """SQLite opens a file this user may not write for reading, without a word: the refusal says that this is the
+        reason, and no copy of the layer is made for a migration that cannot follow."""
+        self.layer()
+        before = self.dump()
+        with mock.patch.object(q.os, "access", lambda path, mode, **kw: not (path == self.db and mode & os.W_OK)):
+            with self.assertRaises(q.Refusal) as cm:
+                self.open_it()
+        self.assertEqual(cm.exception.name, "schema-other", str(cm.exception))
+        self.assertIn("not writable", str(cm.exception))
+        self.assertEqual(self.files(), [q.LAYER_FILE])
+        self.assertEqual(self.dump(), before)
+
+    def test_a_backup_cut_short_is_no_backup(self):
+        """A full disk in the middle of the copy: refused by name, the layer as it was, and no file that looks like its
+        backup."""
+        class Full(sqlite3.Connection):
+            def backup(self, target, **kw):
+                target.execute("CREATE TABLE half (a)")
+                target.commit()
+                raise sqlite3.OperationalError("database or disk is full")
+
+        self.layer()
+        before = self.dump()
+        with mock.patch.object(q.sqlite3, "connect", lambda *a, _real=sqlite3.connect, **kw: _real(*a, factory=Full, **kw)):
+            with self.assertRaises(q.Refusal) as cm:
+                self.migrate()
+        self.assertEqual(self.files(), [q.LAYER_FILE])
+        self.assertEqual(cm.exception.name, "qualification-db.unreadable", str(cm.exception))
+        self.assertIn("database or disk is full", str(cm.exception))
+        self.assertEqual(self.dump(), before)
+
+    def test_a_backup_another_process_holds_is_not_waited_for(self):
+        """A backup is a whole file that takes its name at once: another process that has the one before it open is no
+        obstacle."""
+        self.layer()
+        before = self.dump()
+        backup = os.path.join(self.root, self.BACKUP)
+        shutil.copy(self.db, backup)
+        with held(backup, "BEGIN EXCLUSIVE", 3):
+            start = time.monotonic()
+            self.migrate()
+            took = time.monotonic() - start
+        self.assertLess(took, 3, "the migration waited for the backup's other user")
+        self.assertEqual(self.dump()[0], q.schema_version())
+        self.assertEqual(self.dump(backup), before)
+        self.assertEqual(self.files(), [q.LAYER_FILE, self.BACKUP])
+
+    def test_the_journal_of_a_backup_cut_short_does_not_undo_the_next_one(self):
+        """A process killed in the middle of its copy (a version that copied under the backup's own name) left a part of it
+        and its journal: SQLite plays that journal back into the file it finds beside it, so it goes with the part."""
+        self.layer()
+        before = self.dump()
+        backup = os.path.join(self.root, self.BACKUP)
+        part = os.path.join(self.tmp, "part")
+        with contextlib.closing(sqlite3.connect(backup, isolation_level=None)) as db:
+            db.execute("PRAGMA cache_size = 2")
+            db.execute("BEGIN")
+            db.execute("CREATE TABLE half (a)")
+            db.executemany("INSERT INTO half VALUES (?)", [("x" * 1000,)] * 200)
+            shutil.copy(backup, part)
+            shutil.copy(backup + "-journal", part + "-journal")
+            db.execute("ROLLBACK")
+        for end in ("", "-journal"):
+            shutil.copy(part + end, backup + end)
+        self.assertGreater(os.path.getsize(backup), 0)
+        self.migrate()
+        self.assertEqual(self.dump(backup), before, "the backup is not the older layer")
+        self.assertEqual(self.files(), [q.LAYER_FILE, self.BACKUP])
 
     def test_a_word_the_step_renames_is_renamed_and_without_the_line_refused(self):
         old = "hosting.memory.renamed-away"
@@ -1188,9 +1462,47 @@ class Command(Layer):
 
 
 class Version(unittest.TestCase):
+    def test_the_two_writers_wait_as_long_for_another(self):
+        with open(os.path.join(REPO, "src", "pqdb_write.c"), encoding="utf-8") as f:
+            ms = re.findall(r"^#define BUSY_MS (\d+)", f.read(), re.M)
+        self.assertEqual([int(m) for m in ms], [q.BUSY_S * 1000])
+
     def test_the_writer_and_the_reader_name_one_version(self):
         with open(HEADER, encoding="utf-8") as f:
             self.assertIn(f"#define PQDB_SCHEMA_VERSION {q.schema_version()}\n", f.read())
+
+
+
+class AdapterCodeParams(unittest.TestCase):
+    """What a code kind takes is its x-param in the qualification domain (W4, owner ruling 2026-12-21), never a list of
+    kinds in the writer: with no-jack-client given an x-param, no-jack-client-7 is a code; without, it is none."""
+
+    def test_the_parameter_is_the_domains(self):
+        src = contract_dir()
+        tmp = tempfile.mkdtemp(prefix="pdq-param-")
+        try:
+            moved = os.path.join(tmp, "contract")
+            shutil.copytree(src, moved)
+            path = os.path.join(moved, "qualification", "qualification.json")
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+            kinds = doc["components"]["schemas"]["QUALIFICATION_ADAPTER_CODE_KINDS"]["oneOf"]
+            self.assertTrue(any("x-param" in w for w in kinds), "positive control: the installed domain states x-param")
+            for w in kinds:
+                if w["const"] == "no-jack-client":
+                    w["x-param"] = {"type": "integer"}
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+            col = next(k for k in q.WORDS if k in q._ADAPTER_COLUMNS)
+            good, moved_checker = q.Checker(q.Domains(src)), q.Checker(q.Domains(moved))
+            self.assertTrue(good.ok(*col, "omx-clap-host.resp-3") and moved_checker.ok(*col, "omx-clap-host.resp-3"))
+            self.assertFalse(good.ok(*col, "omx-clap-host.no-jack-client-7"), "no-jack-client takes no parameter as installed")
+            self.assertTrue(moved_checker.ok(*col, "omx-clap-host.no-jack-client-7"), "the moved x-param is not read")
+            self.assertTrue(good.ok(*col, "omx-clap-host.signal-SIGSEGV"))
+            self.assertFalse(good.ok(*col, "omx-clap-host.signal-SIGNOPE"))
+            self.assertFalse(good.ok(*col, "omx-clap-host.resp"), "a kind that takes a parameter is no code alone")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

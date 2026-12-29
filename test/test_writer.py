@@ -4,30 +4,39 @@
 """The pre and post conditions of the C writer, through its command (pqdb_put, pqdb_put_no_figures, pqdb_delete,
 pqdb_put_base; this repository's qualification store spec, sections 6.1 and 3.11).
 
-    test_writer.py <plugin-qualification-db> <contract-dir>
+    test_writer.py <plugin-qualification-db> <contract-dir> <shim.so>
 
 Each case states one condition: a refused word is refused by name and writes nothing (no file, no directory, an
 existing layer unchanged); a record put twice is one record; a delete of a key the layer does not hold, or of a layer
 that is not there, changes nothing; a record with no figures needs its reason; the records of a set go into a base in
 their order and a refusal names the record's file; every record carries the marks of its run (depth, under_load), and
-a call without them, or with a depth no item holds or an under_load that is not 0 or 1, is refused. The record is the
-first of a real set of records/.
+a call without them, or with a depth no item holds or an under_load that is not 0 or 1, is refused; two writers that
+both find no layer, or both find an older one, keep both records, and the backup of the older one stays what it was; a
+backup is the whole older layer or no file, on a full disk too; a writer waits for the one that holds the layer, and one
+that waited in vain names the lock; a layer this user may not write is refused with no copy left beside it. The record is
+the first of a real set of records/; the shim (test/shim.c) runs the second writer at the moment that matters to the
+first, and makes the layer another user's.
 """
+import concurrent.futures
 import contextlib
 import json
 import os
+import resource
+import shlex
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SET = ("x86-64", "fedora44-192000-128")
-CMD = CDIR = None
+CMD = CDIR = SHIM = None
 NAME = "plugin-qualification-db: refused: "
 with open(os.path.join(REPO, "schema", "qualification.sql"), encoding="utf-8") as _f:
     VERSION = int(re.search(r"^-- The qualification store, user_version (\d+)", _f.read(), re.M).group(1))
@@ -66,13 +75,20 @@ class Writer(unittest.TestCase):
         self.rec = json.loads(self.data)
         self.offer = self.file[: -len(".qualification.json")].rpartition(".")[2]
 
-    def cmd(self, *args, stdin=b""):
-        return subprocess.run([CMD, *args, "--contract-dir", CDIR], input=stdin, capture_output=True)
+    def cmd(self, *args, stdin=b"", shim=None, disk=None):
+        """the command; `shim` = what test/shim.c is told, by name (the command then runs under it); `disk` = the bytes
+        no file of the command grows beyond: a write past them fails, as on a disk that is full there"""
+        def full():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (disk, disk))
+        env = None if shim is None else {**os.environ, "LD_PRELOAD": SHIM, **shim}
+        return subprocess.run([CMD, *args, "--contract-dir", CDIR], input=stdin, capture_output=True, env=env,
+                              preexec_fn=None if disk is None else full)
 
-    def put(self, data=None, offer=None, host_class=SET[0], depth="full", under_load="0"):
+    def put(self, data=None, offer=None, host_class=SET[0], depth="full", under_load="0", shim=None, disk=None):
         marks = ([] if depth is None else ["--depth", depth]) + ([] if under_load is None else ["--under-load", under_load])
         return self.cmd("put", "--scope", "user", "--offer", offer or self.offer, "--host-class", host_class, *marks,
-                        "--root", self.root, stdin=self.data if data is None else data)
+                        "--root", self.root, stdin=self.data if data is None else data, shim=shim, disk=disk)
 
     def refused(self, r, name):
         self.assertEqual(r.returncode, 1, r.stderr)
@@ -177,7 +193,7 @@ class Writer(unittest.TestCase):
         self.assertEqual(rows(self.layer, "SELECT count(*) FROM no_figures"), [(0,)])
 
     # ---- no-figures ----
-    def no_figures(self, reason, *files):
+    def no_figures(self, reason, *files, shim=None):
         files = files or (f"lib/a.so={'a' * 64}",)
         args = ["no-figures", "--scope", "user", "--format", self.rec["plugin"]["format"], "--uri", self.rec["plugin"]["id"],
                 "--host", "omx-clap-host", "--at", "2026-01-01T00:00:00Z", "--root", self.root]
@@ -185,7 +201,7 @@ class Writer(unittest.TestCase):
             args += ["--reason", reason]
         for f in files:
             args += ["--file", f]
-        return self.cmd(*args)
+        return self.cmd(*args, shim=shim)
 
     def test_no_figures_needs_a_reason_of_its_domain(self):
         self.refused(self.no_figures(None), "no-figures-reason")
@@ -203,6 +219,155 @@ class Writer(unittest.TestCase):
         self.refused(self.no_figures("probe.crashed", f"lib/b.so={'b' * 64}", f"lib/a.so={'a' * 64}"), "files-unordered")
         self.refused(self.no_figures("probe.crashed", "lib/a.so"), "field-type")
         self.assertFalse(os.path.exists(self.layer))
+
+    # ---- two writers (section 6.1) ----
+    def other_put(self):
+        """the whole run of a second writer, as a shell command: a put of a record of another plugin of the set"""
+        d, files = records()
+        for f in files:
+            if json.loads(read(os.path.join(d, f)))["plugin"]["id"] != self.rec["plugin"]["id"]:
+                offer = f[: -len(".qualification.json")].rpartition(".")[2]
+                return shlex.join([CMD, "put", "--scope", "user", "--offer", offer, "--host-class", SET[0], "--depth", "full",
+                                   "--under-load", "0", "--root", self.root, "--contract-dir", CDIR]
+                                  ) + " < " + shlex.quote(os.path.join(d, f))
+        self.fail("the set holds one plugin only")
+
+    def test_a_put_keeps_the_record_of_a_layer_made_meanwhile(self):
+        r = self.put(shim={"PQDB_SHIM_BEFORE_PLACE": self.other_put()})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(rows(self.layer, "SELECT count(*) FROM record"), [(2,)], "a record both writers call written is lost")
+        self.assertEqual(rows(self.layer, "PRAGMA integrity_check"), [("ok",)])
+        self.assertEqual(os.listdir(self.root), ["qualification.sqlite"], "a file of the writers was left behind")
+
+    def test_no_figures_keeps_the_record_of_a_layer_made_meanwhile(self):
+        r = self.no_figures("probe.crashed", shim={"PQDB_SHIM_BEFORE_PLACE": self.other_put()})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(rows(self.layer, "SELECT (SELECT count(*) FROM record), (SELECT count(*) FROM no_figures)"), [(1, 1)],
+                         "a record both writers call written is lost")
+        self.assertEqual(os.listdir(self.root), ["qualification.sqlite"], "a file of the writers was left behind")
+
+    def test_without_hard_links_the_layer_is_made_and_one_made_meanwhile_kept(self):
+        for n, shim in ((1, {}), (2, {"PQDB_SHIM_BEFORE_PLACE": self.other_put()})):
+            with self.subTest(records=n):
+                r = self.put(shim={"PQDB_SHIM_NO_LINK": "1", **shim})
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(rows(self.layer, "SELECT count(*) FROM record"), [(n,)], "a record both writers call written is lost")
+                self.assertEqual(os.listdir(self.root), ["qualification.sqlite"], "a file of a writer was left behind")
+                shutil.rmtree(self.root)
+
+    def make_it_old(self):
+        """the layer as one of version 1: the later dated builds wrote the columns of today at 1 (section 3.6)"""
+        with contextlib.closing(sqlite3.connect(self.layer)) as db:
+            db.execute("PRAGMA user_version = 1")
+
+    def test_a_layer_another_writer_migrates_meanwhile_keeps_its_backup(self):
+        self.assertEqual(self.no_figures("probe.crashed").returncode, 0)
+        self.make_it_old()
+        before = dump(self.layer)
+        r = self.put(shim={"PQDB_SHIM_BEFORE_BACKUP": self.other_put()})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(rows(self.layer, "PRAGMA user_version"), [(VERSION,)])
+        self.assertEqual(rows(self.layer, "SELECT count(*) FROM record"), [(2,)])
+        backup = self.layer + ".user_version-1"
+        self.assertEqual(rows(backup, "PRAGMA user_version"), [(1,)], "the backup holds the layer as it is after the migration")
+        self.assertEqual(dump(backup), before)
+        self.assertEqual(sorted(os.listdir(self.root)), ["qualification.sqlite", "qualification.sqlite.user_version-1"],
+                         "a file of the writers was left behind")
+
+    def test_a_backup_cut_short_is_no_backup(self):
+        self.assertEqual(self.no_figures("probe.crashed").returncode, 0)
+        self.make_it_old()
+        before = dump(self.layer)
+        self.assertGreater(os.path.getsize(self.layer), 65536, "the layer fits on this full disk: the case proves nothing")
+        r = self.put(disk=65536)
+        self.assertEqual(os.listdir(self.root), ["qualification.sqlite"], "a part of a copy looks like the backup")
+        self.refused(r, "qualification-db.unreadable")
+        self.assertEqual(dump(self.layer), before)
+
+    def test_the_journal_of_a_backup_cut_short_does_not_undo_the_next_one(self):
+        """An earlier version that was stopped in the middle of its copy left a part of it under the backup's name, and its
+        journal: SQLite plays that journal back into the file it finds beside it."""
+        self.assertEqual(self.no_figures("probe.crashed").returncode, 0)
+        self.make_it_old()
+        before = dump(self.layer)
+        backup, part = self.layer + ".user_version-1", os.path.join(self.tmp, "part")
+        with contextlib.closing(sqlite3.connect(backup, isolation_level=None)) as db:
+            db.execute("PRAGMA cache_size = 2")
+            db.execute("BEGIN")
+            db.execute("CREATE TABLE half (a)")
+            db.executemany("INSERT INTO half VALUES (?)", [("x" * 1000,)] * 200)
+            for end in ("", "-journal"):
+                shutil.copy(backup + end, part + end)
+            db.execute("ROLLBACK")
+        for end in ("", "-journal"):
+            shutil.copy(part + end, backup + end)
+        self.assertGreater(os.path.getsize(backup), 0, "no part of a copy: the case proves nothing")
+        self.assertEqual(self.put().returncode, 0)
+        self.assertEqual(dump(backup), before, "the backup is not the older layer")
+        self.assertEqual(sorted(os.listdir(self.root)), ["qualification.sqlite", "qualification.sqlite.user_version-1"])
+
+    @contextlib.contextmanager
+    def held(self, begin, seconds=None):
+        """another writer holds the layer: `begin` takes its lock, and lets it go at the end or after `seconds`"""
+        db = sqlite3.connect(self.layer, isolation_level=None, check_same_thread=False)
+        db.execute(begin)
+        letting_go = threading.Timer(seconds, db.execute, ("ROLLBACK",)) if seconds is not None else None
+        if letting_go:
+            letting_go.start()
+        try:
+            yield
+        finally:
+            if letting_go:
+                letting_go.join()
+            db.close()
+
+    def test_a_put_waits_for_the_writer_that_holds_the_layer(self):
+        self.assertEqual(self.no_figures("probe.crashed").returncode, 0)
+        for old in (False, True):
+            for begin in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+                if old:
+                    self.make_it_old()
+                with self.subTest(old=old, lock=begin):
+                    with self.held(begin, 1.0):
+                        r = self.put()
+                    self.assertEqual(r.returncode, 0, r.stderr)
+
+    def verbs(self, shim=None):
+        """each call that writes into a layer that is there"""
+        return {"put": lambda: self.put(shim=shim), "no-figures": lambda: self.no_figures("probe.crashed", shim=shim),
+                "delete": lambda: self.cmd("delete", "--scope", "user", *self.key(), "--root", self.root, shim=shim)}
+
+    def test_a_layer_of_another_user_is_refused_and_left_alone(self):
+        """SQLite opens a file this user may not write for reading, without a word: the refusal of an older layer says
+        that this is the reason, and no copy of it is made for a migration that cannot follow."""
+        self.assertEqual(self.put().returncode, 0)
+        for old, name, why in ((False, "qualification-db.unreadable", "readonly"), (True, "schema-other", "not writable")):
+            if old:
+                self.make_it_old()
+            before = dump(self.layer)
+            for verb, call in self.verbs({"PQDB_SHIM_LAYER_NOT_OURS": "1"}).items():
+                with self.subTest(verb, old=old):
+                    r = call()
+                    self.refused(r, name)
+                    self.assertIn(why, r.stderr.decode())
+                    self.assertEqual(os.listdir(self.root), ["qualification.sqlite"], "a file of the writer was left behind")
+            self.assertEqual(dump(self.layer), before)
+
+    def test_a_layer_that_stays_locked_is_refused_by_that_name(self):
+        self.assertEqual(self.put().returncode, 0)
+        verbs = self.verbs()
+        for old in (False, True):
+            if old:
+                self.make_it_old()
+            before = dump(self.layer)
+            for begin in ("BEGIN IMMEDIATE", "BEGIN EXCLUSIVE"):
+                with self.held(begin), concurrent.futures.ThreadPoolExecutor() as pool:   # all three wait at the same time
+                    refusals = {verb: pool.submit(call) for verb, call in verbs.items()}
+                for verb, r in refusals.items():
+                    with self.subTest(verb, old=old, lock=begin):
+                        self.refused(r.result(), "qualification-db.busy")
+                        self.assertIn(self.layer, r.result().stderr.decode(), "the refusal does not name the layer")
+            self.assertEqual(dump(self.layer), before)
 
     # ---- delete ----
     def test_delete_of_a_missing_key_changes_nothing(self):
@@ -301,11 +466,11 @@ class Writer(unittest.TestCase):
 
 
 def main():
-    global CMD, CDIR
-    if len(sys.argv) < 3:
+    global CMD, CDIR, SHIM
+    if len(sys.argv) < 4 or not os.path.isfile(sys.argv[3]):
         print(__doc__, file=sys.stderr)
         return 2
-    CMD, CDIR = os.path.abspath(sys.argv[1]), sys.argv[2]
+    CMD, CDIR, SHIM = os.path.abspath(sys.argv[1]), sys.argv[2], os.path.abspath(sys.argv[3])
     prog = unittest.main(argv=[sys.argv[0], "-v"], exit=False)
     return 0 if prog.result.wasSuccessful() else 1
 

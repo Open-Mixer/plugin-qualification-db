@@ -7,6 +7,7 @@
 #include <plugin-hostd/pqdb.h>
 #include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
+#include <omx-contract/json_write.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,17 +43,14 @@ static void usage(void)
         "  --base, --user nor --contract-dir; --records takes --rate and --quantum together or neither)\n");
 }
 
+/** A JSON string literal on stdout, spelled by omx-contract's one writer (<omx-contract/json_write.h>).
+ * PRE: none (s is any NUL-terminated string, or NULL, which is written as null).
+ * POST: one literal is written, or stdout's error flag is set. */
 static void json_string(const char *s)
 {
-    if (!s) { fputs("null", stdout); return; }
-    putchar('"');
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        if (c == '"' || c == '\\') printf("\\%c", c);
-        else if (c < 0x20) printf("\\u%04x", c);
-        else putchar(c);
-    }
-    putchar('"');
+    int rc = omx_json_write_string(stdout, s);
+    OMXC_POST(rc == 0 || ferror(stdout));
+    (void)rc;
 }
 static void field(const char *name, const char *v, int *first)
 {

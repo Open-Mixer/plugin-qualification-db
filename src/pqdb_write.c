@@ -15,6 +15,7 @@
 #include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
 #include <omx-contract/domain.h>
+#include <plugin-hostd-protocol/surface.h>   /* phd_utf8_valid */
 #include <sqlite3.h>
 
 #include <ctype.h>
@@ -33,27 +34,34 @@
 #include <unistd.h>
 
 #define W_REFUSED (-11)          /* a refusal of the writer: its name is in err->code, pqdb_code() gives NULL */
-#define BUSY_MS 250
+/* how long a writer waits for the program that holds the layer: a measurement is lost with its write, so a writer is in no
+ * hurry (the reader gives up sooner: BUSY_MS of pqdb.c) */
+#define BUSY_MS 5000
 #define LAYER_FILE "qualification.sqlite"
 #define RECORD_SCHEMA "plugin-qualify.qualification-record/1"
 #define FILE_SCHEME_WHOLE "file/1"
 #define FILE_SCHEME_ELF_LOAD "elf-load/1"
 
-/* every refusal goes through here: err->code the name (a static string), the message as the module words it */
+/** Every refusal goes through here, its message as the module words it.
+ * PRE: name is given (checked) and a static string, for err keeps the pointer; fmt is given (checked).
+ * POST: W_REFUSED, and err, when there is one, holds the name (checked) and the message. */
 static int refuse(pqdb_error *err, const char *name, const char *fmt, ...)
 {
     va_list ap;
+    OMXC_PRE(name && *name && fmt);
     if (err) {
         err->code = name;
         va_start(ap, fmt);
         vsnprintf(err->message, sizeof err->message, fmt, ap);
         va_end(ap);
     }
+    OMXC_POST(!err || err->code == name);
     return W_REFUSED;
 }
 /* A PRE of an exported function that the caller can break: refused by name, never an abort */
 #define REFUSE_UNLESS_PRE(cond, err, name, ...) do { if (!(cond)) return refuse(err, name, __VA_ARGS__); } while (0)
 /* the answer of a helper that refuses or succeeds: 0, or W_REFUSED (its name is in err->code) */
+#define RET_BOOL_POST(expr) do { int b_ = (expr); OMXC_POST(b_ == 0 || b_ == 1); return b_; } while (0)
 #define RET_POST_REFUSAL(expr) do { int rc_ = (expr); OMXC_POST(rc_ == 0 || rc_ == W_REFUSED); return rc_; } while (0)
 /* the answer of a function of the library: 0 or a status below it, and a refusal of the writer names itself in err->code */
 #define STATUS_OK(rc, err) ((rc) <= 0 && ((rc) != W_REFUSED || !(err) || (err)->code != NULL))
@@ -143,28 +151,34 @@ static size_t put_utf8(char *o, unsigned cp)
     OMXC_POST(n >= 1 && n <= 4 && (n == 1) == (cp < 0x80));
     return n;
 }
-/* the length of the valid UTF-8 sequence at p (not NUL, not a surrogate, not overlong), or 0 */
-static size_t utf8_len(const unsigned char *p, const unsigned char *end)
+/** The length of the UTF-8 sequence at p, by plugin-hostd-protocol's one check (phd_utf8_valid).
+ * PRE: p < end, both in one text.
+ * POST: 1 to 4, the bytes of the one sequence the text goes on with, none of them past end; 0 when it is no UTF-8 or a
+ *       NUL, which no text column can hold. */
+static size_t utf8_len(const char *p, const char *end)
 {
-    unsigned c = p[0], cp;
-    size_t n;
-    if (c < 0x80) return c ? 1 : 0;
-    if (c >= 0xC2 && c <= 0xDF) { n = 2; cp = c & 0x1F; }
-    else if (c >= 0xE0 && c <= 0xEF) { n = 3; cp = c & 0x0F; }
-    else if (c >= 0xF0 && c <= 0xF4) { n = 4; cp = c & 0x07; }
-    else return 0;
-    if ((size_t)(end - p) < n) return 0;
-    for (size_t i = 1; i < n; i++) {
-        if ((p[i] & 0xC0) != 0x80) return 0;
-        cp = (cp << 6) | (p[i] & 0x3F);
+    char head[5] = { 0 };
+    size_t n = 1;
+    OMXC_PRE(p && p < end);
+    if (!*p) return 0;
+    /* no proper head of a sequence is UTF-8 by itself, so the first head that is one is the sequence */
+    for (; n < sizeof head && (size_t)(end - p) >= n; n++) {
+        head[n - 1] = p[n - 1];
+        if (!p[n - 1]) return 0;
+        if (phd_utf8_valid(head)) {
+            OMXC_POST(n <= (size_t)(end - p));
+            return n;
+        }
     }
-    if ((n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF))
-        return 0;
-    return n;
+    return 0;
 }
 
+/** Reads a string literal of a record.
+ * PRE: j stands on the literal's opening quote; out given.
+ * POST: 0, *out the text, the caller's to free, and j past the closing quote; or not 0, the error in j, and *out untouched. */
 static int jstring(jparse *j, char **out)
 {
+    OMXC_PRE(j && out && j->p < j->end && *j->p == '"');
     const char *p = j->p + 1;
     size_t cap = 64, n = 0;
     char *s = malloc(cap);
@@ -214,7 +228,7 @@ static int jstring(jparse *j, char **out)
             continue;
         }
         {
-            size_t l = utf8_len((const unsigned char *)p, (const unsigned char *)j->end);
+            size_t l = utf8_len(p, j->end);
             if (!l) { free(s); j->p = p; return jerr(j, "invalid UTF-8"); }
             memcpy(s + n, p, l);
             n += l;
@@ -224,6 +238,7 @@ static int jstring(jparse *j, char **out)
     s[n] = 0;
     j->p = p;
     *out = s;
+    OMXC_POST(j->p <= j->end && j->p[-1] == '"');
     return 0;
 }
 
@@ -495,9 +510,8 @@ typedef struct { const char *table, *col; const item_name *items; } word_col;
 /* WORDS: schema/word-columns.tsv as a C table, rendered by the Makefile (build/pqdb_words.h); the module reads the same file */
 #include "pqdb_words.h"
 #define NWORDS ((int)(sizeof WORDS / sizeof *WORDS))
-/* the domains the writer reads its words from, each a document <contractdir>/<domain>/<domain>.json */
-static const char *const DOMAINS[] = { "qualification", "machine", "probe", "plugin-db", "hosting" };
-#define NDOMAINS 5
+/* DOMAINS and NDOMAINS, the domains the writer reads its words from (each a document <contractdir>/<domain>/<domain>.json),
+ * come with WORDS: the domains its items name, rendered from the same file */
 
 typedef struct { omx_domain *d; const char *dom, *item; } ref;   /* item: the handle's own string */
 typedef struct { ref *it; int n; int adapter; } colset;
@@ -520,7 +534,7 @@ static int item_cmp(const void *a, const void *b)
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-/* the five domains of `cdir` (NULL: the installed contract directory), every word column's items resolved: the hosting
+/* the domains of `cdir` (NULL: the installed contract directory), every word column's items resolved: the hosting
  * pattern to every item of the hosting domain whose name it matches, in sorted order. Refused as Domains and
  * Checker refuse: contract.dir.absent, contract.domain.absent, contract.domain.invalid, contract.item.absent */
 static int checker_open(const char *cdir, checker *c, pqdb_error *err)
@@ -612,16 +626,19 @@ static int in_item(const colset *s, const char *item, const char *word)
     return 0;
 }
 
-/* `<host>.<kind>` or `<host>.<kind>-<parameter>`: Checker._adapter_code */
+/** `<host>.<kind>` or `<host>.<kind>-<parameter>`: Checker._adapter_code, the parameter what the kind's x-param states (W4).
+ * PRE: s and word are not NULL.
+ * POST: 1 when word is such a code, else 0. */
 static int adapter_code(const colset *s, const char *word)
 {
+    OMXC_PRE(s != NULL && word != NULL);
     const char *dot = strchr(word, '.');
     char host[256];
     if (!dot || (size_t)(dot - word) >= sizeof host)
-        return 0;
+        RET_BOOL_POST(0);
     snprintf(host, sizeof host, "%.*s", (int)(dot - word), word);
     if (!in_item(s, "QUALIFICATION_ADAPTER_HOSTS", host))
-        return 0;
+        RET_BOOL_POST(0);
     for (int i = 0; i < s->n; i++) {
         if (strcmp(s->it[i].item, "QUALIFICATION_ADAPTER_CODE_KINDS") != 0)
             continue;
@@ -632,25 +649,29 @@ static int adapter_code(const colset *s, const char *word)
             size_t kl;
             if (omx_domain_word_at(s->it[i].d, s->it[i].item, k, &wi) != 0)
                 continue;
+            omx_domain_param_info pi;
             kl = strlen(wi.word);
+            /* what the kind takes is its x-param (W4, owner ruling 2026-12-21), never a list of kinds here */
+            if (omx_domain_word_param(s->it[i].d, s->it[i].item, wi.word, &pi) != 0)
+                continue;
             if (strcmp(rest, wi.word) == 0)
-                return strcmp(wi.word, "resp") != 0 && strcmp(wi.word, "exit") != 0 && strcmp(wi.word, "signal") != 0;
+                RET_BOOL_POST(pi.kind == OMX_DOMAIN_PARAM_NONE);
             if (strncmp(rest, wi.word, kl) != 0 || rest[kl] != '-')
                 continue;
             param = rest + kl + 1;
-            if (strcmp(wi.word, "resp") == 0 || strcmp(wi.word, "exit") == 0) {
+            if (pi.kind == OMX_DOMAIN_PARAM_INTEGER) {
                 int digits = *param != 0;
                 for (const char *p = param; *p; p++)
                     if (*p < '0' || *p > '9')
                         digits = 0;
                 if (digits)
-                    return 1;
+                    RET_BOOL_POST(1);
             }
-            if (strcmp(wi.word, "signal") == 0 && in_item(s, "PROBE_SIGNALS", param))
-                return 1;
+            if (pi.kind == OMX_DOMAIN_PARAM_WORDS && in_item(s, pi.item, param))
+                RET_BOOL_POST(1);
         }
     }
-    return 0;
+    RET_BOOL_POST(0);
 }
 
 /** Whether a word is one of a word column's.
@@ -1207,16 +1228,26 @@ static void bind(sqlite3_stmt *st, int i, const colv *v)
     default: sqlite3_bind_null(st, i);
     }
 }
-/* a refusal of a failed statement: a constraint is schema-refused, as the module's IntegrityError; any other failure
- * of the database is named qualification-db.unreadable */
+/** What a call of SQLite that failed is refused by, the module's _sql_refusal: another program's lock is
+ * qualification-db.busy, a constraint schema-refused, and anything else `otherwise`.
+ * PRE: w->db is the handle whose last call failed; otherwise and label are given (checked).
+ * POST: W_REFUSED with err filled, in words that begin with `label` (checked: the status). */
+static int sql_refuse_as(sqlw *w, pqdb_error *err, const char *otherwise, const char *label)
+{
+    int code;
+    OMXC_PRE(w && w->db && otherwise && label);
+    code = sqlite3_errcode(w->db);
+    if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
+        RET_POST_REFUSAL(refuse(err, "qualification-db.busy", "%s: locked by another writer: %s", label, sqlite3_errmsg(w->db)));
+    RET_POST_REFUSAL(refuse(err, code == SQLITE_CONSTRAINT ? "schema-refused" : otherwise, "%s: %s", label, sqlite3_errmsg(w->db)));
+}
+/** A failed statement of a write: sql_refuse_as, any failure but a lock and a constraint qualification-db.unreadable.
+ * PRE: w->db is the handle whose last call failed, and label is given (checked).
+ * POST: W_REFUSED with err filled (checked: the status). */
 static int sql_refuse(sqlw *w, pqdb_error *err, const char *label)
 {
-    int code = sqlite3_errcode(w->db);
-    if (code == SQLITE_CONSTRAINT)
-        return refuse(err, "schema-refused", "%s: %s", label, sqlite3_errmsg(w->db));
-    if (code == SQLITE_BUSY || code == SQLITE_LOCKED)
-        return refuse(err, "qualification-db.busy", "%s: locked by another writer: %s", label, sqlite3_errmsg(w->db));
-    return refuse(err, "qualification-db.unreadable", "%s: %s", label, sqlite3_errmsg(w->db));
+    OMXC_PRE(w && label);
+    RET_POST_REFUSAL(sql_refuse_as(w, err, "qualification-db.unreadable", label));
 }
 static int insert(sqlw *w, const char *table, const colv *c, int nc, long long *rowid, pqdb_error *err, const char *label)
 {
@@ -1490,100 +1521,149 @@ static int user_version(sqlite3 *db, int *v)
     return rc == SQLITE_DONE ? SQLITE_OK : rc;
 }
 
-/* _open_layer: an existing layer, read-write, foreign keys on, checked: a store of this version (an older one migrated
- * first, as the reader migrates it), the layer `want_user` says (1 a user layer; 0 a base being built, at user_version
- * 0 or this one) */
+/** The refusal of a layer that cannot be opened, and its handle closed: another program's lock by its name, anything else
+ * not-a-store.
+ * PRE: w->db is the handle whose last call failed, or NULL (no memory for one); no statement is open on it; path names the
+ *      layer's file (w and path checked).
+ * POST: W_REFUSED with err filled, and w holds nothing (checked). */
+static int open_refuse(sqlw *w, const char *path, pqdb_error *err)
+{
+    int rc;
+    OMXC_PRE(w && path);
+    rc = w->db ? sql_refuse_as(w, err, "not-a-store", path) : refuse(err, "not-a-store", "%s: out of memory", path);
+    sqlw_close(w);
+    OMXC_POST(!w->db);
+    RET_POST_REFUSAL(rc);
+}
+
+/** The writer's name for a migration the reader refused (`me`, pqdbi_migrate_user), as the module's migrate names it:
+ * a layer another program holds and a backup that cannot be written keep the reader's name, a word no item holds is
+ * migration-word-unknown (section 3.6), and anything else is schema-other.
+ * PRE: me is such a refusal: it has its name (checked).
+ * POST: W_REFUSED, err filled with the reader's words (checked: the status). */
+static int migration_refuse(pqdb_error *err, const pqdb_error *me)
+{
+    const char *name = "schema-other";
+    OMXC_PRE(me && me->code);
+    if (strcmp(me->code, "qualification-db.busy") == 0)
+        name = "qualification-db.busy";
+    else if (strcmp(me->code, "qualification-db.unreadable") == 0)
+        name = "qualification-db.unreadable";
+    else if (strcmp(me->code, "qualification-db.word-unknown") == 0)
+        name = "migration-word-unknown";
+    RET_POST_REFUSAL(refuse(err, name, "%s", me->message));
+}
+
+/** _open_layer: an existing layer opened to be written, foreign keys on, and checked: a store of this version (an older
+ * user layer is migrated first, as the reader migrates it), the layer `want_user` says (1 a user layer; 0 a base being
+ * built, at user_version 0 or this one). Another program that holds the layer is waited for, BUSY_MS and no longer.
+ * PRE: path names the layer's file and w is the caller's (checked).
+ * POST: 0 and w->db the open layer with no transaction on it (checked), or W_REFUSED (a refusal in err: checked) and w
+ *       holds nothing. */
 static int open_layer(const char *path, int want_user, const char *cdir, sqlw *w, pqdb_error *err)
 {
-    int v = 0, layer = -1, again = 0;
+    int v = 0, layer = -1, again = 0, rc;
     sqlite3_stmt *st;
+    OMXC_PRE(path && *path && w);
     for (;;) {
         memset(w, 0, sizeof *w);
-        if (sqlite3_open_v2(path, &w->db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
-            int rc = refuse(err, "not-a-store", "%s: %s", path, w->db ? sqlite3_errmsg(w->db) : "out of memory");
-            sqlw_close(w);
-            return rc;
-        }
+        if (sqlite3_open_v2(path, &w->db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK)
+            RET_POST_REFUSAL(open_refuse(w, path, err));
         sqlite3_busy_timeout(w->db, BUSY_MS);
-        if (sqlite3_exec(w->db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL) != SQLITE_OK || user_version(w->db, &v) != SQLITE_OK) {
-            int rc = refuse(err, "not-a-store", "%s: %s", path, sqlite3_errmsg(w->db));
-            sqlw_close(w);
-            return rc;
-        }
+        if (sqlite3_exec(w->db, "PRAGMA foreign_keys = ON", NULL, NULL, NULL) != SQLITE_OK || user_version(w->db, &v) != SQLITE_OK)
+            RET_POST_REFUSAL(open_refuse(w, path, err));
         if (!want_user && (v == 0 || v == PQDB_SCHEMA_VERSION))
             break;
         if (v == 0) {
             sqlw_close(w);
-            return refuse(err, "not-a-store", "%s: user_version 0: not a qualification store", path);
+            RET_POST_REFUSAL(refuse(err, "not-a-store", "%s: user_version 0: not a qualification store", path));
         }
         if (want_user && v < PQDB_SCHEMA_VERSION && !again) {
             pqdb_error me;
             sqlw_close(w);
-            if (pqdbi_migrate_user(path, v, cdir, &me) != 0)
-                return refuse(err, "schema-other", "%s", me.message);
+            if (pqdbi_migrate_user(path, v, cdir, BUSY_MS, &me) != 0)
+                RET_POST_REFUSAL(migration_refuse(err, &me));
             again = 1;
             continue;
         }
         if (v != PQDB_SCHEMA_VERSION) {
             sqlw_close(w);
-            return refuse(err, "schema-other", "%s: user_version %d, this writer writes %d", path, v, PQDB_SCHEMA_VERSION);
+            RET_POST_REFUSAL(refuse(err, "schema-other", "%s: user_version %d, this writer writes %d", path, v, PQDB_SCHEMA_VERSION));
         }
         break;
     }
-    if (sqlite3_prepare_v2(w->db, "SELECT user_layer FROM store_info", -1, &st, NULL) != SQLITE_OK) {
-        int rc = refuse(err, "not-a-store", "%s: %s", path, sqlite3_errmsg(w->db));
-        sqlw_close(w);
-        return rc;
-    }
-    if (sqlite3_step(st) == SQLITE_ROW)
+    if (sqlite3_prepare_v2(w->db, "SELECT user_layer FROM store_info", -1, &st, NULL) != SQLITE_OK)
+        RET_POST_REFUSAL(open_refuse(w, path, err));
+    if ((rc = sqlite3_step(st)) == SQLITE_ROW)
         layer = sqlite3_column_int(st, 0);
-    sqlite3_finalize(st);
+    sqlite3_finalize(st);       /* a failed step's error stays the handle's */
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+        RET_POST_REFUSAL(open_refuse(w, path, err));
     if (want_user && layer != 1) {
         sqlw_close(w);
-        return refuse(err, "not-a-user-layer", "%s: store_info does not say a user layer", path);
+        RET_POST_REFUSAL(refuse(err, "not-a-user-layer", "%s: store_info does not say a user layer", path));
     }
     if (!want_user && layer != 0) {
         sqlw_close(w);
-        return refuse(err, "not-a-base", "%s: store_info does not say a base", path);
+        RET_POST_REFUSAL(refuse(err, "not-a-base", "%s: store_info does not say a base", path));
     }
-    return 0;
+    OMXC_POST(w->db && sqlite3_get_autocommit(w->db));
+    RET_POST_REFUSAL(0);
 }
 
 typedef int (*writefn)(sqlw *w, void *ctx, pqdb_error *err);
 
-/* one write in the scope's layer, in one transaction: an existing layer opened (and migrated) and written under BEGIN
- * IMMEDIATE; a missing one created from the DDL in a temporary file beside it and renamed over it once the write is
- * in and user_version set. A refusal writes nothing, not even the file. `rmdir_made`: a directory this call made is
- * removed again on a refusal (put's rule) */
-static int in_layer(const char *path, const char *cdir, writefn fn, void *ctx, int rmdir_made, pqdb_error *err)
+/** One write into a layer that is there, in one transaction: the layer opened (an older one migrated first) and written
+ * under BEGIN IMMEDIATE. A program that holds the layer is waited for, BUSY_MS and no longer (qualification-db.busy).
+ * PRE: path names the layer's file; fn writes through the connection it is given only (path and fn checked).
+ * POST: 0 and the write is in the layer, or W_REFUSED (a refusal in err) and the layer as it was; no transaction is left
+ *       open (checked). */
+static int in_existing(const char *path, const char *cdir, writefn fn, void *ctx, pqdb_error *err)
+{
+    sqlw w;
+    int rc;
+    OMXC_PRE(path && *path && fn);
+    if ((rc = open_layer(path, 1, cdir, &w, err)) != 0)
+        RET_POST_REFUSAL(rc);
+    if (sqlite3_exec(w.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) {
+        rc = sql_refuse(&w, err, path);
+        sqlw_close(&w);
+        RET_POST_REFUSAL(rc);
+    }
+    rc = fn(&w, ctx, err);
+    if (rc == 0 && sqlite3_exec(w.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
+        rc = sql_refuse(&w, err, path);
+    if (rc != 0)
+        sqlite3_exec(w.db, "ROLLBACK", NULL, NULL, NULL);
+    OMXC_POST(sqlite3_get_autocommit(w.db));
+    sqlw_close(&w);
+    RET_POST_REFUSAL(rc);
+}
+
+#define PLACED_MEANWHILE 1    /* in_new: another writer placed a layer first */
+
+/** One write into a layer that is not there yet: the layer made from the DDL in a temporary file beside `path`, with the
+ * write in it and its user_version set, and then given the name `path` by link(), which takes no name that is there: a
+ * layer another writer placed meanwhile holds that writer's records and is never replaced. When the name is still free
+ * (a file system without hard links) the file is renamed.
+ * PRE: path names the layer's file; fn writes through the connection it is given only (path and fn checked).
+ * POST: 0 and the new layer at `path` holds the write; PLACED_MEANWHILE and `path` is another writer's layer, without the
+ *       write; or W_REFUSED (a refusal in err) and no layer made. One of the three (checked). No temporary file is left;
+ *       `rmdir_made`: a directory this call made is removed again on a refusal (put's rule). */
+static int in_new(const char *path, writefn fn, void *ctx, int rmdir_made, pqdb_error *err)
 {
     sqlw w;
     struct stat st;
     char dir[4096], tmp[4200], journal[4300];
     int rc, made = 0, fd;
-    if (stat(path, &st) == 0) {
-        if ((rc = open_layer(path, 1, cdir, &w, err)) != 0)
-            return rc;
-        if (sqlite3_exec(w.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) {
-            rc = sql_refuse(&w, err, path);
-            sqlw_close(&w);
-            return rc;
-        }
-        rc = fn(&w, ctx, err);
-        if (rc == 0 && sqlite3_exec(w.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
-            rc = sql_refuse(&w, err, path);
-        if (rc != 0)
-            sqlite3_exec(w.db, "ROLLBACK", NULL, NULL, NULL);
-        sqlw_close(&w);
-        return rc;
-    }
+    OMXC_PRE(path && *path && fn);
     /* the directory of the file, made absolute as os.path.abspath makes it */
     {
         const char *slash = strrchr(path, '/');
         if (path[0] != '/') {
             char cwd[2048];
             if (!getcwd(cwd, sizeof cwd))
-                return refuse(err, "file-name", "%s: the working directory cannot be read: %s", path, strerror(errno));
+                RET_POST_REFUSAL(refuse(err, "file-name", "%s: the working directory cannot be read: %s", path, strerror(errno)));
             if (slash) snprintf(dir, sizeof dir, "%s/%.*s", cwd, (int)(slash - path), path);
             else snprintf(dir, sizeof dir, "%s", cwd);
         } else {
@@ -1600,7 +1680,7 @@ static int in_layer(const char *path, const char *cdir, writefn fn, void *ctx, i
                 char keep = *c;
                 *c = 0;
                 if (mkdir(p, 0777) != 0 && errno != EEXIST)
-                    return refuse(err, "file-unwritable", "%s: %s", p, strerror(errno));
+                    RET_POST_REFUSAL(refuse(err, "file-unwritable", "%s: %s", p, strerror(errno)));
                 *c = keep;
                 if (!keep) break;
             }
@@ -1643,20 +1723,42 @@ static int in_layer(const char *path, const char *cdir, writefn fn, void *ctx, i
         }
     }
     sqlw_close(&w);
-    if (rename(tmp, path) != 0) {
+    if (link(tmp, path) == 0)
+        rc = 0;
+    else if (stat(path, &st) == 0)
+        rc = PLACED_MEANWHILE;
+    else if (rename(tmp, path) == 0)
+        rc = 0;
+    else
         rc = refuse(err, "file-unwritable", "%s: %s", path, strerror(errno));
-        unlink(tmp);
-        goto undo_dir;
-    }
-    return 0;
 undo:
     sqlw_close(&w);
     unlink(tmp);
     unlink(journal);
 undo_dir:
-    if (made && rmdir_made)
+    if (rc == W_REFUSED && made && rmdir_made)
         rmdir(dir);
+    OMXC_POST(rc == 0 || rc == PLACED_MEANWHILE || rc == W_REFUSED);
     return rc;
+}
+
+/** One write in the scope's layer, in one transaction: into the layer that is there (in_existing), into a new one when
+ * there is none (in_new), and into the one another writer placed while this one was making its own. A refusal writes
+ * nothing, not even the file.
+ * PRE: path names the layer's file; fn writes through the connection it is given only, and writes the same when it is
+ *      called a second time, for another layer (path and fn checked).
+ * POST: 0 and the layer at `path` holds the write beside all it held, or W_REFUSED (a refusal in err: checked) and `path`
+ *       as it was. */
+static int in_layer(const char *path, const char *cdir, writefn fn, void *ctx, int rmdir_made, pqdb_error *err)
+{
+    struct stat st;
+    int rc = PLACED_MEANWHILE;
+    OMXC_PRE(path && *path && fn);
+    if (stat(path, &st) != 0)
+        rc = in_new(path, fn, ctx, rmdir_made, err);
+    if (rc == PLACED_MEANWHILE)
+        rc = in_existing(path, cdir, fn, ctx, err);
+    RET_POST_REFUSAL(rc);
 }
 
 /* ===================================================================================================================
@@ -1914,6 +2016,31 @@ out:
 /* ===================================================================================================================
  * delete
  * =================================================================================================================== */
+typedef struct { const char *layer, *sha256, *format, *uri, *offer, *host_class; } del_ctx;
+
+/** The writes of a delete, inside the layer's transaction: the record of the key, and its plugin's row when that was the
+ * plugin's last record.
+ * PRE: w an open writer inside its transaction; vctx a del_ctx whose six strings are given (checked).
+ * POST: 0 and no record of the key in the layer, or W_REFUSED (a refusal in err: the caller rolls back) (checked). */
+static int del_write(sqlw *w, void *vctx, pqdb_error *err)
+{
+    const del_ctx *c = vctx;
+    long long pid, any;
+    int rc, found;
+    OMXC_PRE(w && w->db && c && c->layer && c->sha256 && c->format && c->uri && c->offer && c->host_class);
+    rc = one(w, err, c->layer, &pid, &found, "SELECT plugin_id FROM plugin WHERE sha256 = ? AND format = ? AND uri = ?", "sss",
+             c->sha256, c->format, c->uri);
+    if (rc == 0 && found) {
+        rc = run(w, err, c->layer, "DELETE FROM record WHERE plugin_id = ? AND offer = ? AND host_class = ?", "iss", pid,
+                 c->offer, c->host_class);
+        if (rc == 0)
+            rc = one(w, err, c->layer, &any, &found, "SELECT 1 FROM record WHERE plugin_id = ? LIMIT 1", "i", pid);
+        if (rc == 0 && !found)
+            rc = run(w, err, c->layer, "DELETE FROM plugin WHERE plugin_id = ?", "i", pid);
+    }
+    RET_POST_REFUSAL(rc);
+}
+
 /** The layer's record of a shadow key, in one transaction (the module's delete). A key the layer does not hold, and a
  * layer that is not there, are no error and change nothing.
  *
@@ -1926,9 +2053,8 @@ int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, c
 {
     char path[4096];
     struct stat st;
-    sqlw w;
-    long long pid, any;
-    int rc, found, hex = sha256 && strlen(sha256) == 64;
+    del_ctx ctx;
+    int rc, hex = sha256 && strlen(sha256) == 64;
     for (int i = 0; hex && i < 64; i++)
         if (!((sha256[i] >= '0' && sha256[i] <= '9') || (sha256[i] >= 'a' && sha256[i] <= 'f')))
             hex = 0;
@@ -1944,27 +2070,8 @@ int pqdb_delete(pqdb_scope scope, const char *layer, const char *contract_dir, c
             RET_POST_STATUS(rc, err);
         checker_close(&ck);
     }
-    if ((rc = open_layer(path, 1, contract_dir, &w, err)) != 0)
-        RET_POST_STATUS(rc, err);
-    if (sqlite3_exec(w.db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) {
-        rc = sql_refuse(&w, err, path);
-        sqlw_close(&w);
-        RET_POST_STATUS(rc, err);
-    }
-    rc = one(&w, err, path, &pid, &found, "SELECT plugin_id FROM plugin WHERE sha256 = ? AND format = ? AND uri = ?", "sss",
-             sha256, format, uri);
-    if (rc == 0 && found) {
-        rc = run(&w, err, path, "DELETE FROM record WHERE plugin_id = ? AND offer = ? AND host_class = ?", "iss", pid, offer, host_class);
-        if (rc == 0)
-            rc = one(&w, err, path, &any, &found, "SELECT 1 FROM record WHERE plugin_id = ? LIMIT 1", "i", pid);
-        if (rc == 0 && !found)
-            rc = run(&w, err, path, "DELETE FROM plugin WHERE plugin_id = ?", "i", pid);
-    }
-    if (rc == 0 && sqlite3_exec(w.db, "COMMIT", NULL, NULL, NULL) != SQLITE_OK)
-        rc = sql_refuse(&w, err, path);
-    if (rc != 0)
-        sqlite3_exec(w.db, "ROLLBACK", NULL, NULL, NULL);
-    sqlw_close(&w);
+    ctx = (del_ctx){ path, sha256, format, uri, offer, host_class };
+    rc = in_existing(path, contract_dir, del_write, &ctx, err);
     RET_POST_STATUS(rc, err);
 }
 

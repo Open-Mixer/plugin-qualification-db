@@ -1,8 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Pau Aliagas <linuxnow@gmail.com>
-"""tools/rpi5/package-cells.sh: a device grid run becomes one set per finished cell, under the set name asked for, with
-the release stamp build-package.sh needs, and no other set is touched. The tree is a copy of tools/, packaging/ and
+"""tools/rpi5/package-cells.sh: a device grid run becomes one set per finished cell, under the set name asked for, at
+the version given, and no other set is touched. The tree is a copy of tools/, packaging/ and
 debian/ in a temporary directory; plugin-qualify-records-package is a stub on PATH that packages the qualification
 directory it is given as its own .deb would (./usr/share/omx/qualification/<class>/<set>-<rate>-<quantum>/).
 
@@ -76,7 +76,7 @@ class PackageCells(unittest.TestCase):
                               capture_output=True, text=True, env=env)
 
     def test_each_finished_cell_is_a_set_of_the_name_asked_for(self):
-        out = self.run_cells("0.2.2", "2026122001", "zynthian-vangelis-1220")
+        out = self.run_cells("0.2.2", "zynthian-vangelis-1220")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         sets = sorted(os.listdir(os.path.join(self.root, "records", "rpi5")))
         self.assertEqual(sets, ["zynthian-vangelis-1220-48000-128", "zynthian-vangelis-1220-96000-256",
@@ -90,13 +90,13 @@ class PackageCells(unittest.TestCase):
         self.assertEqual(prov["packages"], {"plugin-qualify": "0.25.0"})
         self.assertIn("48000-512: not finished; not packaged", out.stdout)
         with open(os.path.join(self.root, "packaging", "plugin-qualification-db-base.spec"), encoding="utf-8") as fh:
-            self.assertIn("Release: 2026122001%{?dist}", fh.read())
+            self.assertIn("\nRelease: %{?omx_build}%{!?omx_build:1}%{?dist}\n", fh.read())
 
     def test_the_runs_own_provenance_is_laid_over_the_template(self):
         with open(os.path.join(self.grid, "meta", "provenance.json"), "w", encoding="utf-8") as fh:
             json.dump({"realtime": "plugin-qualify --isolate beside the device's jack2", "settings": {"note": "one run a bundle"},
                        "kernel": "not the device's"}, fh)
-        out = self.run_cells("0.2.2", "2026122001", "zynthian-vangelis-1220")
+        out = self.run_cells("0.2.2", "zynthian-vangelis-1220")
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         with open(os.path.join(self.root, "records", "rpi5", "zynthian-vangelis-1220-48000-128", "provenance.json"),
                   encoding="utf-8") as fh:
@@ -107,9 +107,12 @@ class PackageCells(unittest.TestCase):
         self.assertEqual(prov["kernel"], "6.12.0")
         self.assertEqual(prov["image"], "ZynthianOS on the plugin-hostd branch")
 
-    def test_a_release_stamp_is_required(self):
-        out = self.run_cells("0.2.2")
-        self.assertNotEqual(out.returncode, 0)
+    def test_a_release_stamp_is_refused(self):
+        """Owner 2026-12-21: no release stamp is taken; one in the set's place (the old <grid> <version> <release>
+        [<set>] call) is refused by name, never packaged as a set named for a date."""
+        out = self.run_cells("0.2.2", "2026122001", "zynthian-vangelis-1220")
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn("2026122001 is a release stamp", out.stderr)
         self.assertEqual(sorted(os.listdir(os.path.join(self.root, "records", "rpi5"))),
                          ["zynthian-vangelis-grid-48000-256"])
 

@@ -47,6 +47,8 @@ A layer of an older store version is migrated in place first (the installed migr
 DDL): a backup copy <layer>.user_version-<from> is written beside it, and every row is kept in one transaction; a word
 no item of the installed domains holds is refused (migration-word-unknown) and the layer is left as it was.
 .PP
+A layer another program holds is waited for, 5 seconds at most, then refused (qualification-db.busy).
+.PP
 The user scope's layer is ~/.local/share/omx/qualification/qualification.sqlite, the system scope's
 /var/lib/omx/qualification/qualification.sqlite. The contract directory is \-\-contract\-dir, then OMX_CONTRACT_PATH,
 then the contractdir of omx-contract-domain.pc.
@@ -62,4 +64,5 @@ through the C library; this command is kept beside it for one more release, then
 0 on success. A refusal is printed on standard error as
 .I plugin-qualification-db-write: refused: name: ...
 and exits 1: path-absolute, binary-not-in-files, key-not-the-binary, files-unordered, files-duplicate, files-empty,
-word-unknown, field-unmapped, schema-refused, schema-other, migration-word-unknown, among others. A usage error exits 2.
+word-unknown, field-unmapped, schema-refused, schema-other, migration-word-unknown, qualification-db.busy,
+qualification-db.unreadable, file-unwritable, among others. A usage error exits 2.

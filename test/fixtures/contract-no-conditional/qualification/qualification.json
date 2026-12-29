@@ -6,7 +6,10 @@
     "title": "The qualification fixture",
     "version": "1.1.0",
     "x-owner": "fixture",
-    "x-stability": "experimental"
+    "x-stability": "experimental",
+    "x-requires": [
+      "probe"
+    ]
   },
   "components": {
     "schemas": {
@@ -378,13 +381,19 @@
             "const": "resp",
             "title": "resp",
             "description": "The word resp.",
-            "x-code": 0
+            "x-code": 0,
+            "x-param": {
+              "type": "integer"
+            }
           },
           {
             "const": "signal",
             "title": "signal",
             "description": "The word signal.",
-            "x-code": 1
+            "x-code": 1,
+            "x-param": {
+              "$ref": "https://openmixer.org/contract/probe#/components/schemas/PROBE_SIGNALS"
+            }
           },
           {
             "const": "no-jack-client",
@@ -511,6 +520,24 @@
             "title": "hostingRtSafetyOwnThreads",
             "description": "The word hosting.rt-safety.own-threads.",
             "x-code": 0
+          }
+        ]
+      },
+      "QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES": {
+        "description": "The words of QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "hosting.rt-safety.violations-in-run",
+            "title": "hostingRtSafetyViolationsInRun",
+            "description": "The word hosting.rt-safety.violations-in-run.",
+            "x-code": 0
+          },
+          {
+            "const": "hosting.rt-safety.violations-under-notes",
+            "title": "hostingRtSafetyViolationsUnderNotes",
+            "description": "The word hosting.rt-safety.violations-under-notes.",
+            "x-code": 1
           }
         ]
       },

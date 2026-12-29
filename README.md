@@ -78,8 +78,8 @@ keeps the binary's path relative to the plugin's install root. The same record t
 The store owns no words. A word is a rating, a reason, a dimension, a code. The writer and the reader check every word
 column against the owner's installed domain. Nothing is copied into this repository.
 
-- `qualification`: plugin-qualify.
-- `machine` and `probe`: plugin-hostd.
+- `qualification` and `machine`: plugin-qualification.
+- `probe` and `pin`: plugin-hostd-protocol.
 - plugin-db's own domain: the plugin formats.
 
 The hosting words are omx-clap's `hosting` domain (`<contractdir>/hosting/hosting.json`, which omx-clap-contract ships), read
@@ -138,7 +138,9 @@ the base holds no openmixer-console verdict. The record files keep them; the bas
   it is an API fact of that project: sqlite 3.37.0, the first with `STRICT` tables.
 - No package of this source has Provides, Replaces, Breaks, Conflicts or Obsoletes. Not on another package of this
   source, and not on the older per-set package names. Those names are pruned from the channel. `tools/sets.py check` and
-  `tools/test_no_relations.py` refuse a relation.
+  `tools/test_no_relations.py` refuse a relation. Two are declared in `tools/sets.py`: the upgrade path of the renamed
+  records package, and `plugin-qualification-db-write` against a caller before 0.26.2, which does not pass the
+  `--depth` and `--under-load` that `put` requires. The bound is a fact of the command line, not a version of a release.
 - The writer package does not depend on a contract package. It reads the installed contract directory when it runs.
 
 ## Release
@@ -146,9 +148,10 @@ the base holds no openmixer-console verdict. The record files keep them; the bas
 A tag `v<version>` runs `.github/workflows/release.yml`. It builds the packages for the architectures
 `packaging/release-arches` names and publishes them into the OpenMixer channel. The version is `0.MAJOR.MINOR`, as
 every OpenMixer package's until 1.0: MAJOR moves on a change a consumer must follow, MINOR on a compatible one (new
-records are one). The date and the day's serial, `YYYYMMDDXX`, is the RPM `Release`, so a build is `0.1.0-2026112601`.
+records are one). The RPM `Release` is the house standard form, `%{?omx_build}%{!?omx_build:1}%{?dist}`, as every
+OpenMixer spec has it (owner 2026-12-21): the build number a republish defines, else 1, so a build is `0.2.1-1`.
 The tag (`v0.1.0`), the spec's `Version` and the top `debian/changelog` entry are the same version, and
-`tools/sets.py check` holds them together and refuses a dated `Version` or a `Release` that is not the stamp. A Debian
+`tools/sets.py check` holds them together and refuses a dated `Version` or a `Release` that is not the standard form. A Debian
 native source carries no revision, so the deb is the bare version.
 
 A manual run with `publish=false` builds everything and publishes nothing.
@@ -165,13 +168,13 @@ tools/sets.py import <class> <set> <out-dir> --provenance <file>
 The import adds `records/<class>/<set>/` and runs `tools/check-records.py` on it. An `*.unmeasured.json` beside the
 records is left out and named: an unmeasured record never applies. It refuses a set that already exists
 (`set-exists`), an unknown class, and any file or set that fails the check; a refusal leaves the tree as it was. Then release
-the records package under a new MINOR version with that day's stamp.
+the records package under a new MINOR version.
 
 `tools/build-package.sh` builds such a set from a run's qualification directories:
 
 ```
 tools/build-package.sh --from-run <run> --provenance provenance.json \
-    --version <0.MAJOR.MINOR> --release <YYYYMMDDXX> --host-class <class> --set <set>
+    --version <0.MAJOR.MINOR> --host-class <class> --set <set>
 ```
 
 Every `b<rate>-<quantum>/qualification` of the run becomes the set `<set>-<rate>-<quantum>`. `provenance.json` holds what
@@ -183,7 +186,7 @@ are the bytes the device wrote.
 A `plugin-qualify --out` record is not the record the base loads under user_version 7 (issue #17): it has no `run`, no
 `notMeasured` when nothing was left out, `"package": null` for a binary no package owns, and `package` and
 `resourceHints`, which the store holds no column for yet. The rpi5 path writes the store form:
-`tools/rpi5/package-cells.sh <grid> <version> <release> <set>-multi` packages the device's grid (the run's own
+`tools/rpi5/package-cells.sh <grid> <version> <set>-multi` packages the device's grid (the run's own
 `meta/provenance.json`, when it wrote one, laid over the template), `tools/rpi5/split-cells.py convert` writes one set a
 cell in the store form (`tools/store_form.py`: `run` and `notMeasured` as plugin-qualify's storedForm and judge derive
 them, no null `package`, `package` and `resourceHints` moved as the device wrote them into `<name>.pending.json` beside

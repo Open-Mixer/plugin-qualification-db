@@ -227,7 +227,14 @@ under load, else 0. Both are required; a depth no item holds is refused as
 an under-load that is not 0 or 1 as
 .BR field-type .
 A layer whose file is absent is created from the DDL the library carries; one of an older store version is migrated in
-place first, a backup copy <layer>.user_version-<from> beside it. Prints nothing.
+place first, a backup copy <layer>.user_version-<from> beside it. A layer another program holds is waited for, 5 seconds
+at most, then refused as
+.BR qualification-db.busy ;
+so do
+.B delete
+and
+.BR no-figures .
+Prints nothing.
 .TP
 .B put \-\-base \fIfile\fP \-\-set \fIclass\fP/\fIset\fP \-\-depth \fIword\fP \-\-under\-load 0|1 \fIfile-name\fP...
 For the build of the base (tools/records-db.py): reads one record per
@@ -342,8 +349,9 @@ is printed on standard error as
 .I plugin-qualification-db: refused: name: message
 and exits 1, writing nothing: word-unknown, field-type, field-unmapped, field-absent, empty-object, array-empty,
 path-absolute, binary-not-in-files, key-not-the-binary, files-unordered, files-duplicate, files-empty,
-file-scheme-unknown, file-name, file-unreadable, no-figures-reason, schema-refused, schema-other, not-a-store,
-not-a-user-layer, contract.dir.absent, contract.domain.absent, contract.domain.invalid, contract.item.absent; for
+file-scheme-unknown, file-name, file-unreadable, file-unwritable, no-figures-reason, schema-refused, schema-other,
+migration-word-unknown, not-a-store, not-a-user-layer, qualification-db.busy, qualification-db.unreadable,
+contract.dir.absent, contract.domain.absent, contract.domain.invalid, contract.item.absent; for
 .B put \-\-base
 also set-absent and not-a-base.
 .SH FILES

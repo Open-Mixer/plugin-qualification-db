@@ -10,10 +10,12 @@ no-figures, and tools/qualification_db.py's put, delete and put_no_figures. Afte
 records with no figures, the two layers must hold the same rows: sqldiff prints nothing (when it is installed) and the
 dumps (every statement of iterdump, in order, and user_version) are equal. A refusal fed to both is refused by both by
 the same name, and leaves both layers as they were; a crash record (section 3.12) is put alike, and one
-that cannot be verified is refused by both by one name. With no set named, one set of each class is fed whole: the Pi 5
-(rpi5) set and the x86-64 (fedora44) set below. Exit 0 when every set gives the same layer, 1 naming the first
-difference.
+that cannot be verified is refused by both by one name. So is what the layer itself refuses: another program that holds
+it, an older one that cannot be migrated or copied, a file that is no layer. With no set named, one set of each class is
+fed whole: the Pi 5 (rpi5) set and the x86-64 (fedora44) set below. Exit 0 when every set gives the same layer, 1 naming
+the first difference.
 """
+import contextlib
 import json
 import os
 import shutil
@@ -194,12 +196,83 @@ def feed(cmd, cdir, cls, setdir, work):
     return same(pylayer, clayer, f"{cls}: after a crash record")
 
 
+def layer_refusals(cmd, cdir, work):
+    """What the layer itself refuses, by the same name from both writers: a delete into the same layer, held by another
+    program or not. The differences, one line each."""
+    root = os.path.join(work, "today")
+    q.put_no_figures(scope="user", format="clap", uri="urn:some-plugin", host="omx-clap-host", reason="probe.crashed",
+                     files=[("lib/a.so", "a" * 64)], at=AT, contract_dir=cdir, root=root)
+    today = os.path.join(root, q.LAYER_FILE)
+    with open(os.path.join(REPO, "tools", "testdata", "store-v1", "store.sql"), encoding="utf-8") as f:
+        v1 = f.read()
+
+    def layer(path, sql=v1, edit=""):
+        """an older layer (tools/testdata/store-v1), or today's with an edit"""
+        if sql is None:
+            shutil.copy(today, path)
+        with contextlib.closing(sqlite3.connect(path)) as db:
+            db.executescript((sql or "") + edit)
+            db.commit()
+
+    def no_store(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("not a database\n" * 100)
+
+    def no_backup(path):
+        layer(path)
+        os.mkdir(path + ".user_version-1")
+
+    bad = []
+    renamed = "UPDATE reason SET code = 'hosting.memory.renamed-away' WHERE code = 'hosting.memory.unmeasured';"
+    for i, (what, make, begin, name) in enumerate((
+            ("a layer another program holds", lambda p: layer(p, None), "BEGIN EXCLUSIVE", "qualification-db.busy"),
+            ("an older layer another program holds", layer, "BEGIN IMMEDIATE", "qualification-db.busy"),
+            ("an older layer with a word no item holds", lambda p: layer(p, edit=renamed), None, "migration-word-unknown"),
+            ("an older layer whose backup cannot be written", no_backup, None, "qualification-db.unreadable"),
+            ("a file that is no database", no_store, None, "not-a-store"),
+            ("a database that is no store", lambda p: layer(p, None, "PRAGMA user_version = 0;"), None, "not-a-store"),
+            ("a layer of a later version", lambda p: layer(p, None, "PRAGMA user_version = 99;"), None, "schema-other"),
+            ("a base", lambda p: layer(p, None, "UPDATE store_info SET user_layer = 0;"), None, "not-a-user-layer"))):
+        said = []
+        for who in ("python", "c"):
+            root = os.path.join(work, f"{i}-{who}")
+            os.makedirs(root)
+            path = os.path.join(root, q.LAYER_FILE)
+            make(path)
+            with open(path, "rb") as f:
+                before = f.read()
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as other:
+                if begin:
+                    other.execute(begin)
+                if who == "python":
+                    said.append(py_refusal(lambda: q.delete(scope="user", sha256="0" * 64, format="lv2", uri="urn:absent",
+                                                            offer="default", host_class="rpi5", root=root, contract_dir=cdir)))
+                else:
+                    said.append(c_refusal(*c_run(cmd, ["delete", "--scope", "user", "--sha256", "0" * 64, "--format", "lv2",
+                                                       "--uri", "urn:absent", "--offer", "default", "--host-class", "rpi5",
+                                                       "--root", root, "--contract-dir", cdir])))
+            with open(path, "rb") as f:
+                if f.read() != before:
+                    bad.append(f"{what}: the {who} writer's refusal changed the layer")
+        if said != [name, name]:
+            bad.append(f"{what}: python refused {said[0]}, c {said[1]}, want {name}")
+    return bad
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__, file=sys.stderr)
         return 2
     cmd, cdir, sets = os.path.abspath(argv[0]), argv[1], argv[2:] or list(SETS)
     bad = 0
+    work = tempfile.mkdtemp(prefix="pqdb-parity-")
+    try:
+        differ = layer_refusals(cmd, cdir, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for d in differ or [None]:
+        print(f"not ok refusals of a layer: {d}" if d else "ok     refusals of a layer: both writers give each one the same name")
+    bad = 1 if differ else 0
     for s in sets:
         cls = s.split("/")[0]
         work = tempfile.mkdtemp(prefix="pqdb-parity-")

@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -206,7 +207,7 @@ class Check(Tree):
         self.assertIn(f"debian/changelog is 2026010101 but the spec is {VERSION}", self.problems())
 
     def test_the_version_is_semver_and_the_date_is_the_release(self):
-        """#81: a dated Version, or a Release that is not the date stamp, is refused by name."""
+        """#81: a dated Version is refused by name; so is a Release that is not the standard form (owner 2026-12-21)."""
         self.edit(SPEC, f"\nVersion: {VERSION}\n", "\nVersion: 2026112401\n")
         self.edit("debian/changelog", f"({VERSION})", "(2026112401)")
         self.assertIn(f"{sets.SPEC}: Version 2026112401 is not 0.MAJOR.MINOR", self.problems())
@@ -215,7 +216,20 @@ class Check(Tree):
         self.assertEqual(sets.problems(self.root), [])
         rel = sets.spec_release(self.root)
         self.edit(SPEC, f"\nRelease: {rel}\n", "\nRelease: 1%{?dist}\n")
-        self.assertIn(f"{sets.SPEC}: Release 1%{{?dist}} is not YYYYMMDDXX", self.problems())
+        self.assertIn(f"{sets.SPEC}: Release 1%{{?dist}} is not {sets.RELEASE_FORM}", self.problems())
+
+    def test_the_release_reads_the_build_number(self):
+        """Owner 2026-12-21: the Release is the house standard form, %{?omx_build}%{!?omx_build:1}%{?dist}, exactly as
+        every OpenMixer spec has it: a republish's build number, else 1. The date stamp of #81 is gone."""
+        self.assertEqual(sets.RELEASE_FORM, "%{?omx_build}%{!?omx_build:1}%{?dist}")
+        rel = sets.spec_release(self.root)
+        self.assertEqual(rel, sets.RELEASE_FORM)
+        for bad in ("2026112803%{?dist}", "%{?omx_build}%{!?omx_build:2026112803}%{?dist}", "%{?omx_build}%{?dist}",
+                    "1%{?dist}", "%{!?omx_build:1}%{?dist}", "%{?omx_build}%{!?omx_build:1}",
+                    "%{?omx_build}%{!?omx_build:2}%{?dist}", "%{?omx_build}%{!?omx_build:01}%{?dist}"):
+            self.edit(SPEC, f"\nRelease: {rel}\n", f"\nRelease: {bad}\n")
+            self.assertIn(f"{sets.SPEC}: Release {bad} is not {sets.RELEASE_FORM}", self.problems(), bad)
+            rel = bad
 
     def test_debian_control_is_one_package_for_the_mapped_architectures(self):
         self.edit("debian/control", "Architecture: amd64 arm64", "Architecture: all")
@@ -247,6 +261,47 @@ class Check(Tree):
         self.assertIn("Breaks is a relation", self.problems())
         self.edit("debian/control", "Breaks: foo", line)
 
+    def test_the_writer_refuses_the_callers_older_than_its_command_line(self):
+        """The writer's put requires --depth and --under-load, which its caller passes from 0.26.2 on: the relation is
+        there on both formats, on the writer package alone, in the declared form alone, and it is not taken away."""
+        deb = f"Breaks: {sets.OLD_CALLERS_DEB['Breaks'][0]}"
+        self.edit("debian/control", deb + "\n", "")
+        self.assertIn(f"{sets.WRITER}: no {deb}", self.problems())
+        self.edit("debian/control", "Package: plugin-qualification-db-schema\n", f"Package: plugin-qualification-db-schema\n{deb}\n")
+        self.assertIn("debian/control: plugin-qualification-db-schema: Breaks is a relation", self.problems())
+        self.edit("debian/control", f"Package: plugin-qualification-db-schema\n{deb}\n", "Package: plugin-qualification-db-schema\n")
+        control = "Description: writer of the OpenMixer qualification store"
+        self.edit("debian/control", control, f"{deb.replace('0.26.2', '0.27.0')}\n{control}")
+        self.assertIn(f"debian/control: {sets.WRITER}: Breaks is a relation", self.problems())
+        self.edit("debian/control", f"{deb.replace('0.26.2', '0.27.0')}\n{control}", f"{deb}\n{control}")
+        for value in sets.OLD_CALLERS_RPM["Conflicts"]:
+            line = f"Conflicts: {value}\n"
+            self.edit(SPEC, line, "")
+            self.assertIn(f"{sets.WRITER}: no Conflicts: {value}", self.problems())
+            self.edit(SPEC, "\n%description\n", f"\n{line}\n%description\n")
+            self.assertIn("Conflicts: is a relation", self.problems())
+            self.edit(SPEC, f"\n{line}\n%description\n", "\n%description\n")
+            self.edit(SPEC, "\n%description -n plugin-qualification-db-write\n", f"{line}\n%description -n plugin-qualification-db-write\n")
+        self.assertEqual([p for p in self.problems().split("\n") if "relation" in p or "Conflicts" in p or "Breaks" in p], [])
+
+    def writer_words(self, program, verb):
+        """The words a writer requires for a verb, as the program itself names them."""
+        r = subprocess.run([sys.executable, program, verb], capture_output=True, text=True)
+        self.assertIn("the following arguments are required: ", r.stderr)
+        return re.search(r"the following arguments are required: (.*)", r.stderr).group(1).split(", ")
+
+    def test_the_bound_moves_with_the_words_the_writer_requires(self):
+        """A new required word needs a newer caller: the program's words are the declared ones, and one word more is seen.
+        Whoever adds one sets sets.WRITER_CALLER_SINCE to the first plugin-qualification that sends it."""
+        program = os.path.join(HERE, sets.WRITER)
+        for verb, words in sets.WRITER_WORDS.items():
+            self.assertEqual(self.writer_words(program, verb), words, f"{verb}: move sets.WRITER_WORDS and sets.WRITER_CALLER_SINCE together")
+        copy = self.path("writer")
+        shutil.copy(program, copy)
+        self.edit("writer", 'MODULEDIR = "@MODULEDIR@"', f"MODULEDIR = {HERE!r}")
+        self.edit("writer", 'sp.add_argument("--depth", required=True', 'sp.add_argument("--new-word", required=True); sp.add_argument("--depth", required=True')
+        self.assertIn("--new-word", self.writer_words(copy, "put"))
+
     def test_the_upgrade_bound_sits_above_every_records_version(self):
         """QUAL-CEILING: a bound of this package's own version (0.2.x) sits below the date-versioned records 2026111001
         and leaves them installed; that form is refused on both formats, the bound is sets.RECORDS_ABOVE."""
@@ -263,18 +318,22 @@ class Check(Tree):
         self.assertEqual([p for p in self.problems().split("\n") if "relation" in p], [])
 
     def layout(self, deb=None, rpm=None):
-        """The tree's debian/control and spec with the records package and the reader's three, or the given names."""
+        """The tree's debian/control and spec with the records package and the reader's three, or the given names. The
+        writer package keeps its refusal of the older callers."""
         deb = DEB_NAMES[1:] if deb is None else deb
         rpm = RPM_NAMES[1:] if rpm is None else rpm
         control = self.read_file("debian/control")
         stanzas = control.strip().split("\n\n")
         keep = [x for x in stanzas if not re.search(r"^Package: ", x, re.M) or re.search(rf"^Package: {PKG}$", x, re.M)]
-        extra = ["Package: %s\nArchitecture: any\nDepends: ${misc:Depends}\nDescription: the reader\n The reader." % n for n in deb]
+        extra = ["Package: %s\nArchitecture: any\nDepends: ${misc:Depends}\n%sDescription: the reader\n The reader."
+                 % (n, f"Breaks: {sets.OLD_CALLERS_DEB['Breaks'][0]}\n" if n == sets.WRITER else "") for n in deb]
         with open(self.path("debian", "control"), "w") as f:
             f.write("\n\n".join(keep + extra) + "\n")
-        text = re.sub(r"^%package .*\n", "", self.read_file(SPEC), flags=re.M)
+        text = re.sub(r"^(%package .*|Conflicts: .*)\n", "", self.read_file(SPEC), flags=re.M)
+        refused = "".join(f"Conflicts: {v}\n" for v in sets.OLD_CALLERS_RPM["Conflicts"])
         with open(self.path(*SPEC.split(os.sep)), "w") as f:
-            f.write(text.replace("\n%prep\n", "\n" + "".join("%package -n " + n + "\n" for n in rpm) + "\n%prep\n", 1))
+            f.write(text.replace("\n%prep\n", "\n" + "".join(
+                "%package -n " + n + "\n" + (refused if n == sets.WRITER else "") for n in rpm) + "\n%prep\n", 1))
         for n in DEB_NAMES[1:]:
             for ext in ("install", "symbols", "lintian-overrides"):
                 if os.path.exists(self.path("debian", f"{n}.{ext}")):
@@ -288,6 +347,15 @@ class Check(Tree):
                 with open(self.path("debian", f"{n}.{ext}"), "w") as f:
                     f.write("x\n")
         self.assertEqual(sets.problems(self.root), [])
+
+    def test_a_relation_outside_the_writers_section_is_named(self):
+        """The writer's section is cut out by its place: with an empty one, a Conflicts of another package is still seen."""
+        self.layout()
+        for value in sets.OLD_CALLERS_RPM["Conflicts"]:
+            self.edit(SPEC, f"Conflicts: {value}\n", "")
+        self.edit(SPEC, "\n%prep\n", f"\n%description -n {sets.WRITER}\nx\n\n%package -n x\nConflicts: {value}\n\n%prep\n")
+        self.assertIn("Conflicts: is a relation", self.problems())
+        self.assertIn(f"{sets.WRITER}: no Conflicts: {value}", self.problems())
 
     def test_a_seventh_binary_package_is_refused(self):
         self.layout(deb=DEB_NAMES[1:] + ["libplugin-qualification-db-extra"])
@@ -539,10 +607,13 @@ THIRD_PARTY_FLOORS = re.compile(r"^(libsqlite3-dev|libsqlite3-0) \(>= 3\.37\.0\)
 def hand_written_versions(text):
     """The relations of a spec or control text that carry a version, other than = between this source's own packages
     (= %{version}-%{release}, = ${binary:Version}, = ${source:Version}), debhelper-compat (= 13) and the third-party
-    floors, and the renamed records package's upgrade path (sets.upgrade_path)."""
+    floors, the renamed records package's upgrade path (sets.upgrade_path) and the writer's refusal of its older callers
+    (sets.refuses_old_callers)."""
     text = "\n".join(l for l in text.split("\n") if not (":" in l and (
         sets.upgrade_path(sets.UPGRADE_PATH_DEB, l.split(":", 1)[0], l.split(":", 1)[1])
-        or sets.upgrade_path(sets.UPGRADE_PATH_RPM, l.split(":", 1)[0], l.split(":", 1)[1]))))
+        or sets.upgrade_path(sets.UPGRADE_PATH_RPM, l.split(":", 1)[0], l.split(":", 1)[1])
+        or sets.refuses_old_callers(sets.OLD_CALLERS_DEB, l.split(":", 1)[0], l.split(":", 1)[1])
+        or sets.refuses_old_callers(sets.OLD_CALLERS_RPM, l.split(":", 1)[0], l.split(":", 1)[1]))))
     deb = re.findall(r"[A-Za-z0-9.+_:-]+ *\([<>=]+ *[^)]*\)", text)
     rpm = [v.strip() for v in re.findall(r"(?m)^(?:(?:Build)?Requires|Recommends|Suggests): *(.*)$", text) if re.search(r"[<>=]", v)]
     own = re.compile(r"\(= \$\{(binary|source):Version\}\)$|^debhelper-compat \(= 13\)$|= %\{version\}-%\{release\}$")

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmixer.org/contract/pin",
+  "x-omx-contract": "0.23",
+  "info": {
+    "title": "The pin fixture",
+    "version": "1.0.0",
+    "x-owner": "fixture",
+    "x-stability": "experimental"
+  },
+  "components": {
+    "schemas": {
+      "PIN_VERDICTS": {
+        "description": "The words of PIN_VERDICTS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "in-process",
+            "title": "inProcess",
+            "description": "The word in-process.",
+            "x-code": 0
+          },
+          {
+            "const": "isolated",
+            "title": "isolated",
+            "description": "The word isolated.",
+            "x-code": 1
+          },
+          {
+            "const": "refused",
+            "title": "refused",
+            "description": "The word refused.",
+            "x-code": 2
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,552 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openmixer.org/contract/qualification",
+  "x-omx-contract": "0.23",
+  "info": {
+    "title": "The qualification fixture",
+    "version": "1.1.0",
+    "x-owner": "fixture",
+    "x-stability": "experimental",
+    "x-requires": [
+      "probe"
+    ]
+  },
+  "components": {
+    "schemas": {
+      "QUALIFICATION_HOST_CLASSES": {
+        "description": "The words of QUALIFICATION_HOST_CLASSES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "rpi5",
+            "title": "rpi5",
+            "description": "The word rpi5.",
+            "x-code": 0
+          },
+          {
+            "const": "x86-64",
+            "title": "x8664",
+            "description": "The word x86-64.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_SET_TIERS": {
+        "description": "The words of QUALIFICATION_SET_TIERS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "reference",
+            "title": "reference",
+            "description": "The word reference.",
+            "x-code": 0
+          },
+          {
+            "const": "provisional",
+            "title": "provisional",
+            "description": "The word provisional.",
+            "x-code": 1
+          },
+          {
+            "const": "hardware",
+            "title": "hardware",
+            "description": "The word hardware.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_HOST_PROFILES": {
+        "description": "The words of QUALIFICATION_HOST_PROFILES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "omx-clap-host",
+            "title": "omxClapHost",
+            "description": "The word omx-clap-host.",
+            "x-code": 0
+          },
+          {
+            "const": "openmixer-console",
+            "title": "openmixerConsole",
+            "description": "The word openmixer-console.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_ADAPTER_HOSTS": {
+        "description": "The words of QUALIFICATION_ADAPTER_HOSTS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "omx-clap-host",
+            "title": "omxClapHost",
+            "description": "The word omx-clap-host.",
+            "x-code": 0
+          },
+          {
+            "const": "mod-host",
+            "title": "modHost",
+            "description": "The word mod-host.",
+            "x-code": 1
+          },
+          {
+            "const": "jalv",
+            "title": "jalv",
+            "description": "The word jalv.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_PIN_VERDICTS": {
+        "description": "The words of QUALIFICATION_PIN_VERDICTS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "in-process",
+            "title": "inProcess",
+            "description": "The word in-process.",
+            "x-code": 0
+          },
+          {
+            "const": "isolated",
+            "title": "isolated",
+            "description": "The word isolated.",
+            "x-code": 1
+          },
+          {
+            "const": "refused",
+            "title": "refused",
+            "description": "The word refused.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_HISTORY_BLOCKERS": {
+        "description": "The words of QUALIFICATION_HISTORY_BLOCKERS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "refused",
+            "title": "refused",
+            "description": "The word refused.",
+            "x-code": 0
+          },
+          {
+            "const": "unknown",
+            "title": "unknown",
+            "description": "The word unknown.",
+            "x-code": 1
+          },
+          {
+            "const": "no-deciding-reason",
+            "title": "noDecidingReason",
+            "description": "The word no-deciding-reason.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_HISTORY_MOVES": {
+        "description": "The words of QUALIFICATION_HISTORY_MOVES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "demote",
+            "title": "demote",
+            "description": "The word demote.",
+            "x-code": 0
+          },
+          {
+            "const": "promote",
+            "title": "promote",
+            "description": "The word promote.",
+            "x-code": 1
+          },
+          {
+            "const": "none",
+            "title": "none",
+            "description": "The word none.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_HISTORY_REASONS": {
+        "description": "The words of QUALIFICATION_HISTORY_REASONS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "history.crashed",
+            "title": "historyCrashed",
+            "description": "The word history.crashed.",
+            "x-code": 0
+          },
+          {
+            "const": "history.xruns-grouped",
+            "title": "historyXrunsGrouped",
+            "description": "The word history.xruns-grouped.",
+            "x-code": 1
+          },
+          {
+            "const": "history.crashed-alone",
+            "title": "historyCrashedAlone",
+            "description": "The word history.crashed-alone.",
+            "x-code": 2
+          },
+          {
+            "const": "history.steady",
+            "title": "historySteady",
+            "description": "The word history.steady.",
+            "x-code": 3
+          },
+          {
+            "const": "history.no-record",
+            "title": "historyNoRecord",
+            "description": "The word history.no-record.",
+            "x-code": 4
+          },
+          {
+            "const": "history.no-change",
+            "title": "historyNoChange",
+            "description": "The word history.no-change.",
+            "x-code": 5
+          },
+          {
+            "const": "history.not-liftable",
+            "title": "historyNotLiftable",
+            "description": "The word history.not-liftable.",
+            "x-code": 6
+          }
+        ]
+      },
+      "QUALIFICATION_OFFERS": {
+        "description": "The words of QUALIFICATION_OFFERS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "default",
+            "title": "default",
+            "description": "The word default.",
+            "x-code": 0
+          },
+          {
+            "const": "custom",
+            "title": "custom",
+            "description": "The word custom.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_PACKAGE_FORMATS": {
+        "description": "The words of QUALIFICATION_PACKAGE_FORMATS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "deb",
+            "title": "deb",
+            "description": "The word deb.",
+            "x-code": 0
+          },
+          {
+            "const": "rpm",
+            "title": "rpm",
+            "description": "The word rpm.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_PACKAGE_DISTROS": {
+        "description": "The words of QUALIFICATION_PACKAGE_DISTROS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "trixie",
+            "title": "trixie",
+            "description": "The word trixie.",
+            "x-code": 0
+          },
+          {
+            "const": "fc44",
+            "title": "fc44",
+            "description": "The word fc44.",
+            "x-code": 1
+          },
+          {
+            "const": "fc45",
+            "title": "fc45",
+            "description": "The word fc45.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_PACKAGE_ARCHES": {
+        "description": "The words of QUALIFICATION_PACKAGE_ARCHES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "arm64",
+            "title": "arm64",
+            "description": "The word arm64.",
+            "x-code": 0
+          },
+          {
+            "const": "amd64",
+            "title": "amd64",
+            "description": "The word amd64.",
+            "x-code": 1
+          },
+          {
+            "const": "all",
+            "title": "all",
+            "description": "The word all.",
+            "x-code": 2
+          },
+          {
+            "const": "aarch64",
+            "title": "aarch64",
+            "description": "The word aarch64.",
+            "x-code": 3
+          },
+          {
+            "const": "x86_64",
+            "title": "x8664",
+            "description": "The word x86_64.",
+            "x-code": 4
+          },
+          {
+            "const": "noarch",
+            "title": "noarch",
+            "description": "The word noarch.",
+            "x-code": 5
+          }
+        ]
+      },
+      "QUALIFICATION_MEASUREMENT_VERDICT_RATINGS": {
+        "description": "The words of QUALIFICATION_MEASUREMENT_VERDICT_RATINGS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "qualified",
+            "title": "qualified",
+            "description": "The word qualified.",
+            "x-code": 0
+          },
+          {
+            "const": "conditional",
+            "title": "conditional",
+            "description": "The word conditional.",
+            "x-code": 1
+          },
+          {
+            "const": "unqualified",
+            "title": "unqualified",
+            "description": "The word unqualified.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_VERDICT_HOSTINGS": {
+        "description": "The words of QUALIFICATION_VERDICT_HOSTINGS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "isolated",
+            "title": "isolated",
+            "description": "The word isolated.",
+            "x-code": 0
+          },
+          {
+            "const": "in-process",
+            "title": "inProcess",
+            "description": "The word in-process.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_VERDICT_ARMS": {
+        "description": "The words of QUALIFICATION_VERDICT_ARMS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "declaration",
+            "title": "declaration",
+            "description": "The word declaration.",
+            "x-code": 0
+          },
+          {
+            "const": "run",
+            "title": "run",
+            "description": "The word run.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_ADAPTER_CODE_KINDS": {
+        "description": "The words of QUALIFICATION_ADAPTER_CODE_KINDS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "resp",
+            "title": "resp",
+            "description": "The word resp.",
+            "x-code": 0,
+            "x-param": {
+              "type": "integer"
+            }
+          },
+          {
+            "const": "signal",
+            "title": "signal",
+            "description": "The word signal.",
+            "x-code": 1,
+            "x-param": {
+              "$ref": "https://openmixer.org/contract/probe#/components/schemas/PROBE_SIGNALS"
+            }
+          },
+          {
+            "const": "no-jack-client",
+            "title": "noJackClient",
+            "description": "The word no-jack-client.",
+            "x-code": 2
+          }
+        ]
+      },
+      "QUALIFICATION_MEMORY_BOUND_OUTCOMES": {
+        "description": "The words of QUALIFICATION_MEMORY_BOUND_OUTCOMES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "probe.oom",
+            "title": "probeOom",
+            "description": "The word probe.oom.",
+            "x-code": 0
+          }
+        ]
+      },
+      "QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS": {
+        "description": "The words of QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "voices-unknown",
+            "title": "voicesUnknown",
+            "description": "The word voices-unknown.",
+            "x-code": 0
+          },
+          {
+            "const": "not-attempted",
+            "title": "notAttempted",
+            "description": "The word not-attempted.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_MEASUREMENT_VOICE_BASES": {
+        "description": "The words of QUALIFICATION_MEASUREMENT_VOICE_BASES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "declared",
+            "title": "declared",
+            "description": "The word declared.",
+            "x-code": 0
+          },
+          {
+            "const": "probe",
+            "title": "probe",
+            "description": "The word probe.",
+            "x-code": 1
+          }
+        ]
+      },
+      "QUALIFICATION_STEP_RESULTS": {
+        "description": "The words of QUALIFICATION_STEP_RESULTS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "ok",
+            "title": "ok",
+            "description": "The word ok.",
+            "x-code": 0
+          },
+          {
+            "const": "safe",
+            "title": "safe",
+            "description": "The word safe.",
+            "x-code": 1
+          },
+          {
+            "const": "unsafe",
+            "title": "unsafe",
+            "description": "The word unsafe.",
+            "x-code": 2
+          },
+          {
+            "const": "refused",
+            "title": "refused",
+            "description": "The word refused.",
+            "x-code": 3
+          },
+          {
+            "const": "not-asked",
+            "title": "notAsked",
+            "description": "The word not-asked.",
+            "x-code": 4
+          },
+          {
+            "const": "isolated",
+            "title": "isolated",
+            "description": "The word isolated.",
+            "x-code": 5
+          },
+          {
+            "const": "not-run",
+            "title": "notRun",
+            "description": "The word not-run.",
+            "x-code": 6
+          },
+          {
+            "const": "off",
+            "title": "off",
+            "description": "The word off.",
+            "x-code": 7
+          },
+          {
+            "const": "cores",
+            "title": "cores",
+            "description": "The word cores.",
+            "x-code": 8
+          }
+        ]
+      },
+      "QUALIFICATION_GROUPABLE_CONDITIONAL_CODES": {
+        "description": "The words of QUALIFICATION_GROUPABLE_CONDITIONAL_CODES.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "hosting.rt-safety.own-threads",
+            "title": "hostingRtSafetyOwnThreads",
+            "description": "The word hosting.rt-safety.own-threads.",
+            "x-code": 0
+          }
+        ]
+      },
+      "QUALIFICATION_DEPTHS": {
+        "description": "The words of QUALIFICATION_DEPTHS.",
+        "x-since": "1.0.0",
+        "oneOf": [
+          {
+            "const": "quick",
+            "title": "quick",
+            "description": "The word quick.",
+            "x-code": 0
+          },
+          {
+            "const": "full",
+            "title": "full",
+            "description": "The word full.",
+            "x-code": 1
+          }
+        ]
+      }
+    }
+  }
+}

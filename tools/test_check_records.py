@@ -54,6 +54,10 @@ def row(host, clean=True):
     return r
 
 
+# the rows in the order plugin-qualify writes them (compare.ts COMPARE_HOSTS); held to the domain's hosts by a test below
+ROWS = ("omx-clap-host", "plugin-hostd", "mod-host", "jalv")
+
+
 def record(uri, dirty=()):
     return {
         "schema": "plugin-qualify.comparison-record/1",
@@ -61,13 +65,13 @@ def record(uri, dirty=()):
         "stimulus": "tone",
         "conditions": COND,
         "measuredAt": "2026-11-04T10:00:00.000Z",
-        "hosts": [row(h, h not in dirty) for h in check.HOSTS],
+        "hosts": [row(h, h not in dirty) for h in ROWS],
     }
 
 
 def summary(records):
     hosts = []
-    for h in check.HOSTS:
+    for h in ROWS:
         rows = [r for rec in records for r in rec["hosts"] if r["host"] == h]
         n = len(rows)
         clean = sum(1 for r in rows if r["runsClean"])
@@ -169,6 +173,13 @@ class ComparisonRecords(unittest.TestCase):
         self.write(check.SUMMARY, s)
         self.assertTrue(any("mod-host: runsClean is 2, its records give 1" in p for p in self.problems()))
 
+    def test_the_hosts_are_the_domains_adapter_hosts(self):
+        self.assertEqual(sorted(ROWS), sorted(check.qualification_words(check.HOSTS_ITEM)))
+        r = record("urn:a")
+        r["hosts"][0]["host"] = "carla"
+        self.write("p0-lv2-000000000000.comparison.json", r)
+        self.assertTrue(any("a row of the unknown host 'carla'" in x for x in self.problems()))
+
     def test_a_row_without_its_checks_is_refused(self):
         r = record("urn:a")
         del r["hosts"][2]["checks"]["rtSafe"]
@@ -259,8 +270,8 @@ class LeftOut(unittest.TestCase):
 
 class ProvenanceWords(unittest.TestCase):
     """The words a provenance holds are the `qualification` domain's (QUALIFICATION_HOST_PROFILES, _HOST_CLASSES; owner
-    plugin-hostd), read from the first directory of OMX_CONTRACT_PATH that holds it, else the installed contract directory.
-    Golden: the two templates' words, accepted. Sabotage: a scratch domain without one of them rejects it."""
+    plugin-qualification), read from the first directory of OMX_CONTRACT_PATH that holds it, else the installed contract
+    directory. Golden: the two templates' words, accepted. Sabotage: a scratch domain without one of them rejects it."""
 
     HERE = os.path.dirname(os.path.abspath(__file__))
 

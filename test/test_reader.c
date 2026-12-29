@@ -9,6 +9,7 @@
 #include <plugin-hostd/pqdb.h>
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <locale.h>
 #include <math.h>
@@ -589,6 +590,14 @@ static void t17_adapter_code(void)
     CHECK(strstr(e.message, "record.adapter_code") && strstr(e.message, "omx-clap-host.signal-SIGBUS"), "%s", e.message);
     CHECK(open_ok(fx("base.sqlite"), NULL, GOOD, &db) == 0, "a code that splits into words of the domains is refused");
     if (db) pqdb_close(db);
+    /* what a kind takes is its x-param (W4), read from the domain, never a list of kinds in the reader: with the
+     * parameters moved (no-jack-client takes an integer too), no-jack-client-7 is a code; under the good domain it is none */
+    db = NULL;
+    CHECK(open_ok(fx("base-param-moved-code.sqlite"), NULL, contract("contract-param-moved"), &db) == 0,
+          "no-jack-client takes an integer in contract-param-moved, and the reader refused no-jack-client-7");
+    if (db) pqdb_close(db);
+    expect_refusal(fx("base-param-moved-code.sqlite"), NULL, GOOD, "qualification-db.word-unknown", &e);
+    CHECK(strstr(e.message, "omx-clap-host.no-jack-client-7") != NULL, "%s", e.message);
 }
 static void t18_verdict(void)
 {
@@ -957,6 +966,50 @@ static void newer_pick(void)
         }
         pqdb_close(db);
     }
+}
+
+/* The rows SQLite steps over in whole-table scans, summed over the statements the library ends: this program's
+ * sqlite3_finalize stands before the library's own. */
+static long scanned;
+int sqlite3_finalize(sqlite3_stmt *st)
+{
+    static int (*real)(sqlite3_stmt *);
+    if (!real)
+        *(void **)&real = dlsym(RTLD_NEXT, "sqlite3_finalize");
+    if (st)
+        scanned += sqlite3_stmt_status(st, SQLITE_STMTSTATUS_FULLSCAN_STEP, 0);
+    return real(st);
+}
+#define WIDE 60       /* make-fixtures.py's WIDE */
+#define WIDE_CELLS 10
+static int count_wide(const pqdb_result *x, void *ctx)
+{
+    (void)x;
+    ++*(int *)ctx;
+    return 0;
+}
+/* A read for one plugin costs that plugin's claims and at most a look at each plugin's name, never the layer's cells: a
+ * host asks once for every plugin it holds, at every plugin it adds. */
+static void one_plugin_read(void)
+{
+    pqdb *db;
+    pqdb_query q = any();
+    char sha[65];
+    int n = 0;
+    if (open_ok(fx("base-wide.sqlite"), NULL, GOOD, &db)) { CHECK(0, "open"); return; }
+    scanned = 0;
+    CHECK(pqdb_each(db, &q, count_wide, &n) == 0 && n == WIDE * WIDE_CELLS, "%d results, not %d", n, WIDE * WIDE_CELLS);
+    CHECK(scanned > 0, "a walk of the whole layer counted no scanned row: the counter is not in the library's way");
+    q.uri = "urn:wide-7"; q.format = "clap";
+    scanned = 0; n = 0;
+    CHECK(pqdb_each(db, &q, count_wide, &n) == 0 && n == WIDE_CELLS, "%d results by the id, not %d", n, WIDE_CELLS);
+    CHECK(scanned <= WIDE, "the read by the id stepped over %ld rows of a layer of %d plugins and %d cells", scanned, WIDE, WIDE * WIDE_CELLS);
+    snprintf(sha, sizeof sha, "%064x", 7);
+    q.sha256 = sha; q.rate = 48000; q.quantum = 64;
+    scanned = 0; n = 0;
+    CHECK(pqdb_each(db, &q, count_wide, &n) == 0 && n == 1, "%d results by the key at one cell, not 1", n);
+    CHECK(scanned <= WIDE, "the read by the key stepped over %ld rows of a layer of %d plugins and %d cells", scanned, WIDE, WIDE * WIDE_CELLS);
+    pqdb_close(db);
 }
 
 typedef struct { pqdb *db; int docs, bad, last_n; char last_key[200]; char *last_doc; } jwalk;
@@ -1438,6 +1491,40 @@ static void chain_4_and_5(void)
     }
 }
 
+/* an older user layer that another process works on at the same moment (spec section 3.6; the first minute after an
+ * upgrade, when every program opens the store): the backup of another migration, still being written, is no obstacle;
+ * a layer that is held is busy by name, whichever lock holds it, and is left as it was with nothing beside it but the
+ * backup */
+static void migration_beside_another(void)
+{
+    static const char *const lock[] = { "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE" };
+    char *t = tmpdir(), *user = under(t, "user.sqlite"), bak[600];
+    ent e[32];
+    pqdb *db;
+    pqdb_error err;
+    sqlite3 *w;
+    snprintf(bak, sizeof bak, "%s.user_version-5", user);
+    copy(fx("user-v5.sqlite"), user);
+    copy(fx("user-v5.sqlite"), bak);
+    CHECK(sqlite3_open(bak, &w) == SQLITE_OK && sqlite3_exec(w, "BEGIN EXCLUSIVE", NULL, NULL, NULL) == SQLITE_OK, "the backup is not held");
+    if (open_ok(fx("base.sqlite"), user, GOOD, &db)) CHECK(0, "open of a layer another process is taking a backup of");
+    else pqdb_close(db);
+    CHECK(version_of(user) == PQDB_SCHEMA_VERSION, "the layer is at %d", version_of(user));
+    sqlite3_exec(w, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(w);
+    for (int k = 0; k < 2; k++) {
+        copy(fx("user-v5.sqlite"), user);
+        CHECK(sqlite3_open(user, &w) == SQLITE_OK && sqlite3_exec(w, lock[k], NULL, NULL, NULL) == SQLITE_OK, "the layer is not held");
+        expect_refusal(fx("base.sqlite"), user, GOOD, "qualification-db.busy", &err);
+        CHECK(strstr(err.message, user) != NULL, "%s: %s", lock[k], err.message);
+        sqlite3_exec(w, "ROLLBACK", NULL, NULL, NULL);
+        sqlite3_close(w);
+        CHECK(same_file(user, fx("user-v5.sqlite")), "%s: a refused migration changed the layer", lock[k]);
+    }
+    CHECK(version_of(bak) == 5, "the backup of the layer at 5 is at %d", version_of(bak));
+    CHECK(snapshot(t, e) == 3, "%d entries, not the directory's own, the layer and its backup", snapshot(t, e));
+}
+
 /* a base older than the reader (#122): the records package at 2 under a reader at 4. Opened with a user layer at the
  * reader's version, alone, and at 1 beside a user layer at 1, it answers every row it holds, as the same base at the
  * reader's version does, and its file is left byte for byte as it was, at its own version: migrated in memory, never
@@ -1531,6 +1618,81 @@ static int pin_of(pqdb *db, const char *uri, const char *host, pqdb_pin *pin)
     return pin_of_class(db, uri, host, NULL, pin);
 }
 static int same_word(const char *a, const char *b) { return (!a && !b) || (a && b && strcmp(a, b) == 0); }
+
+/* ---- the plugins that may share the worker of their own chain (section 6.0, pqdb_own_chain_of): what the pin says of
+   each, and the answer ---- */
+struct fault_case { const char *uri, *verdict; int own_chain; };
+static const struct fault_case FAULT_CASES[] = {
+    { "urn:pin-fault-run", "isolated", 1 },
+    { "urn:pin-fault-both-and-groupable", "isolated", 1 },
+    { "urn:pin-fault-and-other", "isolated", 0 },
+    { "urn:pin-fault-and-unknown", "isolated", 0 },
+    { "urn:pin-fault-and-unsuitable", "isolated", 0 },
+    { "urn:pin-fault-refused-step", "refused", 0 },
+    { "urn:pin-fault-unsuitable", "refused", 0 },
+    { "urn:pin-fault-unknown-verdict", "isolated", 0 },
+    { "urn:pin-fault-not-measured", "isolated", 0 },
+    { "urn:pin-fault-history-crash", "isolated", 0 },          /* the history counts a crash */
+    { "urn:pin-fault-history-moved", "isolated", 0 },          /* it moved the verdict */
+    { "urn:pin-fault-history-nothing", "isolated", 1 },        /* it holds nothing against the plugin */
+    { "urn:pin-fault-history-no-record", "isolated", 1 },      /* it has no line of the plugin */
+    { "urn:pin-fault-history-crash-forgotten", "isolated", 1 }, /* the latest block counts none */
+    { "urn:pin-fault-no-layout", NULL, 0 },            /* no whole pin */
+    { "urn:pin-conditional-other", "isolated", 0 },
+    { "urn:pin-conditional-none", "isolated", 0 },
+    { "urn:pin-conditional-groupable", "in-process", 0 },
+    { "urn:pin-suitable", "in-process", 0 },
+    { "urn:pin-unsuitable", "refused", 0 },
+};
+struct own_chain_ask { pqdb *db; const char *host, *klass; int answer; };
+/* the answer for the first cell of a walk: every cell of a record gives the same */
+static int own_chain_of_first(const pqdb_result *x, void *ctx)
+{
+    struct own_chain_ask *a = ctx;
+    a->answer = pqdb_own_chain_of(a->db, x, a->host, a->klass);
+    return 1;
+}
+/* what pqdb_own_chain_of says of a plugin's record: 1, 0, a refusal's status, or -99 for no record of it */
+static int own_chain_of(pqdb *db, const char *uri, const char *host, const char *klass)
+{
+    pqdb_query q = any();
+    struct own_chain_ask a = { db, host, klass, -99 };
+    q.uri = uri;
+    pqdb_each(db, &q, own_chain_of_first, &a);
+    return a.answer;
+}
+/* a plugin isolated for real-time faults only may share its own chain, and no other isolated plugin may */
+static void spec_own_chain(void)
+{
+    pqdb *db;
+    pqdb_pin pin;
+    pqdb_error e = { 0 };
+    if (open_ok(fx("pins.sqlite"), NULL, GOOD, &db)) { CHECK(0, "open"); return; }
+    for (size_t i = 0; i < sizeof FAULT_CASES / sizeof *FAULT_CASES; i++) {
+        const struct fault_case *c = &FAULT_CASES[i];
+        int got = own_chain_of(db, c->uri, "omx-clap-host", NULL);
+        pin_of(db, c->uri, "omx-clap-host", &pin);
+        CHECK(got == c->own_chain && same_word(pin.verdict, c->verdict), "%s: %d under %s, wanted %d under %s", c->uri, got,
+              pin.verdict ? pin.verdict : "(none)", c->own_chain, c->verdict ? c->verdict : "(none)");
+    }
+    CHECK(own_chain_of(db, "urn:pin-fault-run", "openmixer-pi-4gb", NULL) == 0, "a host with no verdict");
+    /* a crash of another host class does not count, as in the pin's word */
+    CHECK(own_chain_of(db, "urn:pin-fault-history-crash", "omx-clap-host", "aarch64/4/2-2.5GHz") == 1, "another class's history");
+    CHECK(own_chain_of(db, "urn:pin-fault-history-crash", "omx-clap-host", "x86_64/5-8/2.5-3.5GHz") == 0, "its own class's history");
+    pqdb_close(db);
+    /* the same rows in a user layer, whose handle is another */
+    if (open_ok("/nonexistent/base.sqlite", fx("pins-user.sqlite"), GOOD, &db)) { CHECK(0, "open the user layer"); return; }
+    CHECK(own_chain_of(db, "urn:pin-fault-run", "omx-clap-host", NULL) == 1, "a record of the user layer");
+    pqdb_close(db);
+    /* the codes are the domain's: one that does not declare them leaves every isolated plugin alone, and opens */
+    if (open_ok(fx("pins.sqlite"), NULL, contract("contract-no-own-chain"), &db)) { CHECK(0, "open no-own-chain"); return; }
+    CHECK(own_chain_of(db, "urn:pin-fault-run", "omx-clap-host", NULL) == 0, "a domain without the item");
+    CHECK(pin_of(db, "urn:pin-fault-run", "omx-clap-host", &pin) == 0 && same_word(pin.verdict, "isolated"), "its pin's word");
+    pqdb_close(db);
+    /* one with more codes than the reader holds is refused, never read in part */
+    CHECK(pqdb_open_at(fx("pins.sqlite"), NULL, contract("contract-own-chain-17"), &db, &e) != 0 &&
+          strstr(e.message, "QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES") != NULL, "17 codes: %s", e.message);
+}
 static void spec_pin_words(void)
 {
     pqdb *db;
@@ -1620,14 +1782,16 @@ static const test TESTS[] = {
     { "spec 19 binary_path and layer filters", spec19_filters, 0 },
     { "spec 20 pqdb_counts", spec20_counts, 0 }, { "spec 21 pqdb_record_json", spec21_record_json, 0 },
     { "spec 24 read only still", spec24_read_only, 0 },
-    { "the words of a record's pin", spec_pin_words, 0 }, { "a changed store", spec_changed, 0 },
+    { "the words of a record's pin", spec_pin_words, 0 }, { "a plugin that may share its own chain", spec_own_chain, 0 }, { "a changed store", spec_changed, 0 },
     { "the reference tier answers where two tiers hold a cell", tier_pick, 0 },
     { "the newer set answers where two sets of one tier hold a cell", newer_pick, 0 },
+    { "a read for one plugin steps over no other plugin's cells", one_plugin_read, 0 },
     { "hosting words checked as any", hosting_columns, 0 }, { "the hosting domain is read", hosting_domain_read, 0 }, { "numbers as JSON.stringify writes them", number_edges, 0 },
     { "the document under a comma locale", comma_locale, 0 }, { "a non-finite number is refused", non_finite, 0 },
     { "pqdb_each refuses a non-finite figure", each_non_finite, 0 }, { "pqdb_each refuses no handle by contract", each_null_handle, 0 }, { "pqdb_number", number_writer, 0 }, { "19 PQDB_QUERY_ANY", t19_query_any, 0 }, { "20 PQDB_QUERY_ANY fields", t20_query_any_fields, 0 },
     { "25 a user layer at 1 is migrated on open", t25_migrate_user_layer, 0 },
     { "a layer at 4 and one at 5 reach 6 by the steps in order", chain_4_and_5, 0 },
+    { "a layer another process migrates or holds at the same moment", migration_beside_another, 0 },
     { "11 no environment in production", t11_no_environment, 1 }, { "15 scopes", t15_scopes, 1 },
 };
 

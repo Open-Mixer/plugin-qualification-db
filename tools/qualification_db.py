@@ -10,6 +10,7 @@ builder (tools/records-db.py) imports.
 The module reads no environment variable and knows no list of words: the words come from the contract directory the
 caller passes.
 """
+import contextlib
 import json
 import os
 import pwd
@@ -27,6 +28,9 @@ if not os.path.exists(SCHEMA_SQL):
 # the migrations, <from>-to-<to>.sql: beside the DDL (plugin-qualification-db-schema's migrations/), in schema/ of a checkout
 MIGRATIONS = os.path.join(os.path.dirname(SCHEMA_SQL), "migrations")
 RECORD_SCHEMA = "plugin-qualify.qualification-record/1"
+# how long a writer waits for the program that holds the layer, in seconds: src/pqdb_write.c's BUSY_MS, held equal by
+# tools/test_qualification_db_write.py (spec section 6.1)
+BUSY_S = 5.0
 
 
 class Refusal(Exception):
@@ -509,10 +513,16 @@ class Domains:
     """The domain documents of a contract directory, validated; items resolved to their words."""
 
     def __init__(self, contract_dir):
+        """Read every domain document of DOCUMENT_DOMAINS from contract_dir: its version, each item's words and each word's x-param.
+
+        PRE: contract_dir is a path or None.
+        POST: version holds every domain of DOCUMENT_DOMAINS, items and params every item of each; or Refusal
+        contract.dir.absent, contract.domain.absent or contract.domain.invalid."""
+        assert contract_dir is None or isinstance(contract_dir, (str, os.PathLike)), contract_dir
         if not contract_dir or not os.path.isdir(contract_dir):
             raise Refusal("contract.dir.absent", f"{contract_dir}: no such contract directory")
         import jsonschema
-        self.version, self.items = {}, {}
+        self.version, self.items, self.params = {}, {}, {}
         for dom in DOCUMENT_DOMAINS:
             path = os.path.join(contract_dir, dom, dom + ".json")
             if not os.path.isfile(path):
@@ -527,6 +537,9 @@ class Domains:
                 raise Refusal("contract.domain.invalid", f"{path}: {e}") from e
             for name, item in schemas.items():
                 self.items[(dom, name)] = [o["const"] for o in item.get("oneOf", []) if "const" in o]
+                # what each word takes as its parameter (W4, owner ruling 2026-12-21): its x-param, read, never a list here
+                self.params[(dom, name)] = {o["const"]: o["x-param"] for o in item.get("oneOf", []) if "const" in o and "x-param" in o}
+        assert set(self.version) == set(DOCUMENT_DOMAINS), "Domains: every document domain read"
 
     def resolve(self, column_items):
         """[(domain, item)] of a column, the hosting pattern expanded; refused when an item is not in its domain."""
@@ -569,21 +582,37 @@ class Checker:
         return False
 
     def _adapter_code(self, s, word):
+        """Whether word is <host>.<kind> or <host>.<kind>-<parameter>, the parameter the one the kind's x-param states:
+        an integer for { type: integer }, a word of the words item a { $ref } names (QUALIFICATION_ADAPTER_CODE_KINDS of
+        the qualification domain; W4). A kind with no x-param takes none.
+        PRE: s is a column's word sets by (domain, item), as Checker builds them.
+        POST: True only for a host of QUALIFICATION_ADAPTER_HOSTS and a kind of QUALIFICATION_ADAPTER_CODE_KINDS."""
+        assert isinstance(s, dict), "_adapter_code: s is a column's word sets"
         host, dot, rest = word.partition(".")
         if not dot or not any(host in w for (d, n), w in s.items() if n == "QUALIFICATION_ADAPTER_HOSTS"):
             return False
-        kinds = set().union(*[w for (d, n), w in s.items() if n == "QUALIFICATION_ADAPTER_CODE_KINDS"])
-        signals = set().union(*[w for (d, n), w in s.items() if n == "PROBE_SIGNALS"])
-        for kind in kinds:
+        kinds = {}
+        for (d, n), w in s.items():
+            if n == "QUALIFICATION_ADAPTER_CODE_KINDS":
+                params = self.domains.params.get((d, n), {})
+                for k in w:
+                    kinds[k] = params.get(k)
+        ok, matched = False, None
+        for kind, param in kinds.items():
             if rest == kind:
-                return kind not in ("resp", "exit", "signal")
-            if rest.startswith(kind + "-"):
-                param = rest[len(kind) + 1:]
-                if kind in ("resp", "exit") and param.isdigit() and param.isascii():
-                    return True
-                if kind == "signal" and param in signals:
-                    return True
-        return False
+                ok = param is None
+            elif rest.startswith(kind + "-") and param is not None:
+                value = rest[len(kind) + 1:]
+                if param.get("type") == "integer":
+                    ok = value.isdigit() and value.isascii()
+                elif "$ref" in param:
+                    item = param["$ref"].rsplit("/", 1)[-1]
+                    ok = any(value in w for (d, n), w in s.items() if n == item)
+            if ok:
+                matched = kind
+                break
+        assert not ok or (matched in kinds and (rest == matched or rest.startswith(matched + "-"))), "_adapter_code: a word it admits names a kind of the domain"
+        return ok
 
     def describe(self, table, col):
         return ", ".join(sorted(n for d, n in self.sets[(table, col)]))
@@ -952,9 +981,96 @@ def stored_words(db, checker):
     return out
 
 
+def _connect(path):
+    """A writer's connection to the file at `path`: it waits BUSY_S for a program that holds the file, and only the
+    statements of this module open and end a transaction on it.
+
+    PRE: path names a file of the layer's directory.
+    POST: an open connection with no transaction; or SQLite's error."""
+    assert path, path
+    db = sqlite3.connect(path, timeout=BUSY_S, isolation_level=None)
+    assert not db.in_transaction, path
+    return db
+
+
+def _sql_refusal(path, e, otherwise, step=""):
+    """What an error of SQLite on the layer `path` is refused by, as the C writer's sql_refuse_as names it: another
+    program's lock is qualification-db.busy, a constraint schema-refused, and anything else `otherwise`. `step` says in the
+    message what was being done.
+
+    PRE: e is SQLite's error; otherwise is a refusal's name.
+    POST: a Refusal whose message begins with the layer's path and ends with SQLite's words."""
+    assert isinstance(e, sqlite3.Error) and otherwise, (e, otherwise)
+    code = (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF       # the extended codes keep the plain one in the low byte
+    words = f"{step}: {e}" if step else str(e)
+    if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        out = Refusal("qualification-db.busy", f"{path}: locked by another writer: {words}")
+    else:
+        out = Refusal("schema-refused" if isinstance(e, sqlite3.IntegrityError) else otherwise, f"{path}: {words}")
+    assert out.message.startswith(path) and out.message.endswith(str(e)), out
+    return out
+
+
+@contextlib.contextmanager
+def _transaction(db, begin):
+    """One transaction, for the length of a with block: opened by the statement `begin`, committed at the block's end, and
+    rolled back when the block or the COMMIT fails.
+
+    PRE: db has no transaction open.
+    POST: no transaction is open, and what the block wrote is in the file; or nothing of it, and the error goes on."""
+    assert not db.in_transaction, begin
+    try:
+        db.execute(begin)
+        yield
+        db.execute("COMMIT")
+    finally:
+        if db.in_transaction:       # some errors (a full disk) end it in SQLite: a ROLLBACK then would hide the error
+            db.execute("ROLLBACK")
+    assert not db.in_transaction, begin
+
+
+def _copy_layer(db, path, got):
+    """The layer at user_version `got` copied whole to its backup, <layer>.user_version-<got>: into a file of this call's
+    own beside it (SQLite's backup), under one read transaction that reads the version too, and given the backup's name
+    when it is whole. So the backup is never a part of a copy, and never a copy of the layer another writer has migrated
+    meanwhile (that writer made the backup). A journal beside the backup is the rest of a copy an earlier version was
+    stopped in: SQLite would play it back into the new file, so it goes first.
+
+    PRE: db is an open connection to the layer `path` with no transaction open.
+    POST: True and the backup is the layer at `got`; or False, the layer is at another version now, and the backup as it
+    was; or a Refusal (or SQLite's error in reading the layer) and the backup as it was. No transaction is open and no
+    temporary file left."""
+    assert not db.in_transaction, path
+    backup, tmp = f"{path}.user_version-{got}", None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(backup) + ".", suffix=".tmp", dir=os.path.dirname(os.path.abspath(path)))
+        os.close(fd)
+        os.unlink(tmp)      # SQLite makes the file, with the mode it gives every store
+        with _transaction(db, "BEGIN"):
+            same = db.execute("PRAGMA user_version").fetchone()[0] == got
+            if same:
+                try:
+                    with contextlib.closing(sqlite3.connect(tmp)) as copy:
+                        db.backup(copy)
+                except sqlite3.Error as e:
+                    raise Refusal("qualification-db.unreadable", f"{path}: cannot write the backup {backup}: {e}") from e
+        if same:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(backup + "-journal")
+            os.replace(tmp, backup)
+    except OSError as e:
+        raise Refusal("qualification-db.unreadable", f"{path}: cannot write the backup {backup}: {e}") from e
+    finally:
+        for t in (tmp, f"{tmp}-journal") if tmp else ():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(t)
+    assert not db.in_transaction, path
+    return same
+
+
 def migrate(path, got, version, checker, schema=None, migrations=None):
     """The layer at user_version `got` taken to `version` in place, in one transaction, after a backup copy beside it
-    (<layer>.user_version-<got>, SQLite's backup). Every table T moves aside to v1_T, gains the columns of the new T it
+    (<layer>.user_version-<got>, _copy_layer). Every table T moves aside to v1_T, gains the columns of the new T it
     lacks, the steps' scripts run over the v1_ tables in order (migration), the DDL runs, every row is copied column by column and the v1_
     tables are dropped; the foreign keys and every word are checked against the installed domains (`checker`) before
     COMMIT. A word none of its column's items holds, which the step does not rename, is refused by name
@@ -964,8 +1080,10 @@ def migrate(path, got, version, checker, schema=None, migrations=None):
     PRE: `got` is the layer's user_version as read; a `got` no chain of steps takes to `version` is refused (schema-other)
     before anything is written.
     POST: the layer at `version` (or left to the writer that migrated it meanwhile), its word_check and store_domain the
-    installed domains' (`checker`) for the word columns `version` holds, its backup beside it; or a Refusal and
-    the layer as it was."""
+    installed domains' (`checker`) for the word columns `version` holds, its backup beside it; or a Refusal
+    (qualification-db.busy when another program kept the layer; schema-other, before the backup, when this user may not
+    write it) and the layer as it was."""
+    assert isinstance(checker, Checker), checker
     scripts = migration(got, version, migrations)
     if scripts is None:
         raise Refusal("schema-other", f"{path}: user_version {got}, this writer writes {version} and has no migration from {got}")
@@ -980,19 +1098,18 @@ def migrate(path, got, version, checker, schema=None, migrations=None):
     tables = [r[0] for r in new.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY rowid")]
     cols = {t: [(r[1], r[2]) for r in new.execute(f'PRAGMA table_info("{t}")')] for t in tables}
     new.close()
-    db = sqlite3.connect(path, isolation_level=None)
+    db = None
     try:
-        backup = sqlite3.connect(f"{path}.user_version-{got}")
-        try:
-            db.backup(backup)
-        finally:
-            backup.close()
+        db = _connect(path)
+        if not os.access(path, os.W_OK):    # SQLite opens such a file for reading, without a word
+            raise Refusal("schema-other", f"{path}: user_version {got}, and this writer cannot open it to migrate it to "
+                          f"{version}: it is not writable (its writer migrates it)")
+        if not _copy_layer(db, path, got):
+            return
         db.execute("PRAGMA foreign_keys = OFF")
         db.execute("PRAGMA legacy_alter_table = ON")
-        db.execute("BEGIN EXCLUSIVE")
-        try:
+        with _transaction(db, "BEGIN EXCLUSIVE"):
             if db.execute("PRAGMA user_version").fetchone()[0] != got:   # another writer migrated it meanwhile
-                db.execute("ROLLBACK")
                 return
             for kind, name in db.execute("SELECT type, name FROM sqlite_master WHERE type IN ('index', 'trigger') "
                                          "AND sql IS NOT NULL").fetchall():
@@ -1034,15 +1151,12 @@ def migrate(path, got, version, checker, schema=None, migrations=None):
                     for (c,) in db.execute(f'SELECT name FROM pragma_table_info("{t}")').fetchall()}
             _words(db, checker.domains, checker, held)   # checked against the installed domains, for the columns this version holds
             db.execute(f"PRAGMA user_version = {version}")
-            db.execute("COMMIT")
-        except BaseException:
-            if db.in_transaction:
-                db.execute("ROLLBACK")
-            raise
+            assert db.execute("PRAGMA user_version").fetchone()[0] == version, path
     except sqlite3.DatabaseError as e:
-        raise Refusal("schema-refused", f"{path}: the migration from {got}: {e}") from e
+        raise _sql_refusal(path, e, "schema-refused", f"the migration from {got}") from e
     finally:
-        db.close()
+        if db is not None:
+            db.close()
 
 
 def _statements(sql):
@@ -1061,28 +1175,36 @@ def _statements(sql):
 
 def _open_layer(path, version, checker=None, schema=None):
     """An existing layer, opened read-write with foreign keys on, and checked: a store of this version, a user layer. A
-    layer of an older version that a migration takes to this one is migrated first (migrate)."""
+    layer of an older version that a migration takes to this one is migrated first (migrate). Another program that holds
+    the layer is waited for, BUSY_S and no longer.
+
+    PRE: checker is a Checker, or None: a layer of an older version is refused then (schema-other).
+    POST: an open connection to the layer with no transaction on it; or a Refusal and no connection left open."""
+    assert checker is None or isinstance(checker, Checker), checker
+    db = opened = None
     try:
-        db = sqlite3.connect(path, isolation_level=None)
+        db = _connect(path)
         db.execute("PRAGMA foreign_keys = ON")
         got = db.execute("PRAGMA user_version").fetchone()[0]
         if got == 0:
-            db.close()
             raise Refusal("not-a-store", f"{path}: user_version 0: not a qualification store")
-        if got != version and 0 < got < version and checker is not None and migration(got, version):
+        if 0 < got < version and checker is not None and migration(got, version):
             db.close()
             migrate(path, got, version, checker, schema)
             return _open_layer(path, version)
         if got != version:
-            db.close()
             raise Refusal("schema-other", f"{path}: user_version {got}, this writer writes {version}")
         layer = db.execute("SELECT user_layer FROM store_info").fetchone()
+        if not layer or layer[0] != 1:
+            raise Refusal("not-a-user-layer", f"{path}: store_info does not say a user layer")
+        opened = db
     except sqlite3.DatabaseError as e:
-        raise Refusal("not-a-store", f"{path}: {e}") from e
-    if not layer or layer[0] != 1:
-        db.close()
-        raise Refusal("not-a-user-layer", f"{path}: store_info does not say a user layer")
-    return db
+        raise _sql_refusal(path, e, "not-a-store") from e
+    finally:
+        if opened is None and db is not None:
+            db.close()
+    assert not opened.in_transaction, path
+    return opened
 
 
 def _words(cur, domains, checker, columns=None):
@@ -1110,6 +1232,99 @@ def _plugin(cur, p):
     return row[0] if row else None
 
 
+def _in_existing(path, version, checker, schema, write):
+    """One write into a layer that is there, in one transaction: the layer opened (an older one migrated first) and
+    written under BEGIN IMMEDIATE. A program that holds the layer is waited for, BUSY_S and no longer
+    (qualification-db.busy).
+
+    PRE: `write` takes a cursor and writes through it only.
+    POST: the write is in the layer; or a Refusal and the layer as it was. The connection is closed."""
+    assert callable(write), write
+    db = _open_layer(path, version, checker, schema)
+    try:
+        with _transaction(db, "BEGIN IMMEDIATE"):
+            write(db.cursor())
+        assert not db.in_transaction, path
+    except sqlite3.DatabaseError as e:
+        raise _sql_refusal(path, e, "qualification-db.unreadable") from e
+    finally:
+        db.close()
+
+
+def _in_new(path, version, schema, write, rmdir_made):
+    """One write into a layer that is not there yet: the layer made from the DDL in a temporary file beside `path`, with
+    the write in it and its user_version set, and then given the name `path` by os.link, which takes no name that is
+    there: a layer another writer placed meanwhile holds that writer's records and is never replaced. When the name is
+    still free (a file system without hard links) the file is renamed.
+
+    PRE: `write` takes a cursor and writes through it only.
+    POST: True and the new layer at `path` holds the write; False and `path` is another writer's layer, without the write;
+    or a Refusal (file-unwritable for the directory or the file) and no layer made. No temporary file is left;
+    `rmdir_made`: a directory this call made is removed again on a refusal (put's rule)."""
+    assert callable(write), write
+    with open(schema, encoding="utf-8") as f:
+        ddl = f.read()
+    outdir = os.path.dirname(os.path.abspath(path))
+    made = not os.path.isdir(outdir)
+    placed = tmp = None
+    try:
+        os.makedirs(outdir, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".qualification-", suffix=".tmp", dir=outdir)
+        os.close(fd)
+        os.unlink(tmp)
+        with contextlib.closing(_connect(tmp)) as db:
+            try:
+                db.execute("PRAGMA page_size = 4096")
+                db.execute("PRAGMA journal_mode = DELETE")
+                db.execute("PRAGMA foreign_keys = ON")
+                db.executescript(ddl)
+            except sqlite3.DatabaseError as e:
+                raise _sql_refusal(path, e, "schema-refused", "the DDL") from e
+            with _transaction(db, "BEGIN"):
+                cur = db.cursor()
+                cur.execute("INSERT INTO store_info (one, user_layer, record_schema, built_from) VALUES (1, 1, ?, NULL)", (RECORD_SCHEMA,))
+                write(cur)
+            db.execute(f"PRAGMA user_version = {version}")
+        try:
+            os.link(tmp, path)
+            placed = True
+        except OSError:
+            if os.path.exists(path):
+                placed = False
+            else:
+                os.replace(tmp, path)
+                placed = True
+    except sqlite3.DatabaseError as e:
+        raise _sql_refusal(path, e, "qualification-db.unreadable") from e
+    except OSError as e:
+        raise Refusal("file-unwritable", f"{path}: {e}") from e
+    finally:
+        for t in (tmp, f"{tmp}-journal") if tmp else ():
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(t)
+        if placed is None and made and rmdir_made:
+            try:
+                os.rmdir(outdir)
+            except OSError:
+                pass
+    assert os.path.exists(path) and not os.path.lexists(tmp), path
+    return placed
+
+
+def _in_layer(path, version, checker, schema, write, rmdir_made):
+    """One write in the scope's layer, in one transaction: into the layer that is there (_in_existing), into a new one when
+    there is none (_in_new), and into the one another writer placed while this one was making its own. A refusal writes
+    nothing, not even the file.
+
+    PRE: `write` takes a cursor, writes through it only, and writes the same when it is called a second time, for another
+    layer.
+    POST: the layer at `path` holds the write beside all it held; or a Refusal and `path` as it was."""
+    assert callable(write), write
+    if os.path.exists(path) or not _in_new(path, version, schema, write, rmdir_made):
+        _in_existing(path, version, checker, schema, write)
+    assert os.path.exists(path), path
+
+
 def put(rec, *, scope, offer, host_class, depth, under_load, contract_dir, root=None, schema=None):
     """One record into the scope's layer, in one transaction: the layer's record of the same shadow key (sha256, format,
     uri, offer, host_class) is replaced whole. `offer` and `host_class` are the key's other words; the name of the record
@@ -1117,8 +1332,10 @@ def put(rec, *, scope, offer, host_class, depth, under_load, contract_dir, root=
     it (section 3.11). A missing layer is created from the DDL. A refusal writes nothing, not even the file.
 
     PRE: depth is a word of QUALIFICATION_DEPTHS (else word-unknown) and under_load is 0 or 1 (else field-type), checked
-    with the key's words before anything is read or written.
-    POST: the layer's record of the key is this one, with its marks; or a Refusal and the layer as it was."""
+    with the key's words before anything is read or written; `contract_dir` is a path, or None (contract.dir.absent).
+    POST: the layer's record of the key is this one, with its marks, and every other record it held is still there; or a
+    Refusal and the layer as it was."""
+    assert contract_dir is None or isinstance(contract_dir, (str, os.PathLike)), contract_dir
     path = layer_path(scope, root)
     schema = schema or SCHEMA_SQL
     version = schema_version(schema)
@@ -1140,54 +1357,8 @@ def put(rec, *, scope, offer, host_class, depth, under_load, contract_dir, root=
     if os.path.basename(pf) != pf or not pf.endswith(suffix) or pf == suffix:
         em.refuse("file-name", "probe.file", f"{pf!r}: the name is <name>{suffix}")
     extra = dict(set_id=None, host_class=host_class, offer=offer, name=pf[: -len(suffix)], depth=depth, under_load=under_load)
-    outdir = os.path.dirname(os.path.abspath(path))
-    if os.path.exists(path):
-        db = _open_layer(path, version, checker, schema)
-        try:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                _write(db.cursor(), domains, checker, rows, p, extra, label)
-                db.execute("COMMIT")
-            except BaseException:
-                db.execute("ROLLBACK")
-                raise
-        finally:
-            db.close()
-        return
-    made = not os.path.isdir(outdir)
-    os.makedirs(outdir, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".qualification-", suffix=".tmp", dir=outdir)
-    os.close(fd)
-    try:
-        os.unlink(tmp)
-        db = sqlite3.connect(tmp, isolation_level=None)
-        try:
-            db.execute("PRAGMA page_size = 4096")
-            db.execute("PRAGMA journal_mode = DELETE")
-            db.execute("PRAGMA foreign_keys = ON")
-            with open(schema, encoding="utf-8") as f:
-                db.executescript(f.read())
-            cur = db.cursor()
-            cur.execute("BEGIN")
-            cur.execute("INSERT INTO store_info (one, user_layer, record_schema, built_from) VALUES (1, 1, ?, NULL)", (RECORD_SCHEMA,))
-            _write(cur, domains, checker, rows, p, extra, label)
-            cur.execute("COMMIT")
-            db.execute(f"PRAGMA user_version = {version}")
-        finally:
-            db.close()
-        os.replace(tmp, path)
-    except BaseException:
-        for t in (tmp, tmp + "-journal"):
-            try:
-                os.unlink(t)
-            except FileNotFoundError:
-                pass
-        if made:
-            try:
-                os.rmdir(outdir)
-            except OSError:
-                pass
-        raise
+    _in_layer(path, version, checker, schema, lambda cur: _write(cur, domains, checker, rows, p, extra, label), True)
+    assert os.path.isfile(path), path
 
 
 def _write(cur, domains, checker, rows, p, extra, label):
@@ -1213,8 +1384,13 @@ def put_no_figures(*, scope, format, uri, host, reason, files, at, contract_dir,
     """A quick check that ran and ended with no figures, into the scope's layer (spec section 6.0; plugin-hostd's
     pins-from-the-store spec, section 9 point 7, decided by the coordinator, the owner to confirm): the files it was
     about, `files` [(path, sha256)] in byte order of the path, and its reason, a word of QUALIFICATION_NO_FIGURES_REASONS.
-    It replaces the plugin's earlier one of that host. No reason, or a word no item holds, is refused by name
-    (no-figures-reason) and nothing is written. A missing layer is created from the DDL."""
+    It replaces the plugin's earlier one of that host. A missing layer is created from the DDL.
+
+    PRE: `reason` is a word of its item (else no-figures-reason), `format` and `host` words of theirs (else word-unknown),
+    `files` pairs, one at least and in order (else files-empty, files-unordered), all checked before anything is written.
+    POST: the layer's figure-less record of the plugin on that host is this one, and every other record it held is still
+    there; or a Refusal and the layer as it was."""
+    assert all(len(f) == 2 for f in files or ()), files
     path = layer_path(scope, root)
     schema = schema or SCHEMA_SQL
     version = schema_version(schema)
@@ -1242,76 +1418,35 @@ def put_no_figures(*, scope, format, uri, host, reason, files, at, contract_dir,
         except sqlite3.IntegrityError as e:
             raise Refusal("schema-refused", f"no_figures: {e}") from e
 
-    if os.path.exists(path):
-        db = _open_layer(path, version, checker, schema)
-        try:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                write(db.cursor())
-                db.execute("COMMIT")
-            except BaseException:
-                db.execute("ROLLBACK")
-                raise
-        finally:
-            db.close()
-        return
-    outdir = os.path.dirname(os.path.abspath(path))
-    os.makedirs(outdir, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".qualification-", suffix=".tmp", dir=outdir)
-    os.close(fd)
-    try:
-        os.unlink(tmp)
-        db = sqlite3.connect(tmp, isolation_level=None)
-        try:
-            db.execute("PRAGMA page_size = 4096")
-            db.execute("PRAGMA journal_mode = DELETE")
-            db.execute("PRAGMA foreign_keys = ON")
-            with open(schema, encoding="utf-8") as f:
-                db.executescript(f.read())
-            cur = db.cursor()
-            cur.execute("BEGIN")
-            cur.execute("INSERT INTO store_info (one, user_layer, record_schema, built_from) VALUES (1, 1, ?, NULL)", (RECORD_SCHEMA,))
-            write(cur)
-            cur.execute("COMMIT")
-            db.execute(f"PRAGMA user_version = {version}")
-        finally:
-            db.close()
-        os.replace(tmp, path)
-    except BaseException:
-        for t in (tmp, tmp + "-journal"):
-            try:
-                os.unlink(t)
-            except FileNotFoundError:
-                pass
-        raise
+    _in_layer(path, version, checker, schema, write, False)
+    assert os.path.isfile(path), path
 
 
 def delete(*, scope, sha256, format, uri, offer, host_class, root=None, schema=None, contract_dir=None):
     """The layer's record of a shadow key, in one transaction. A key the layer does not hold, and a layer that is not
     there, are no error and change nothing. Nothing is deleted from the base: it is no layer of a scope. A layer of an
-    older version is migrated first, its words checked against `contract_dir`'s domains."""
+    older version is migrated first, its words checked against `contract_dir`'s domains.
+
+    PRE: sha256 is 64 lower-case hex digits (else field-type); contract_dir is a path, or None: a layer of an older version
+    is refused then (schema-other).
+    POST: the layer holds no record of the key, and every other record it held is still there; or a Refusal and the layer
+    as it was. No layer is made."""
     if not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
         raise Refusal("field-type", f"--sha256: {sha256!r} is not 64 lower-case hex digits")
     path = layer_path(scope, root)
     if not os.path.exists(path):
         return
     checker = Checker(Domains(contract_dir)) if contract_dir else None
-    db = _open_layer(path, schema_version(schema or SCHEMA_SQL), checker, schema)
-    try:
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            cur = db.cursor()
-            pid = _plugin(cur, {"sha256": sha256, "format": format, "uri": uri})
-            if pid is not None:
-                cur.execute("DELETE FROM record WHERE plugin_id = ? AND offer = ? AND host_class = ?", (pid, offer, host_class))
-                if not cur.execute("SELECT 1 FROM record WHERE plugin_id = ? LIMIT 1", (pid,)).fetchone():
-                    cur.execute("DELETE FROM plugin WHERE plugin_id = ?", (pid,))
-            db.execute("COMMIT")
-        except BaseException:
-            db.execute("ROLLBACK")
-            raise
-    finally:
-        db.close()
+
+    def write(cur):
+        pid = _plugin(cur, {"sha256": sha256, "format": format, "uri": uri})
+        if pid is not None:
+            cur.execute("DELETE FROM record WHERE plugin_id = ? AND offer = ? AND host_class = ?", (pid, offer, host_class))
+            if not cur.execute("SELECT 1 FROM record WHERE plugin_id = ? LIMIT 1", (pid,)).fetchone():
+                cur.execute("DELETE FROM plugin WHERE plugin_id = ?", (pid,))
+
+    _in_existing(path, schema_version(schema or SCHEMA_SQL), checker, schema, write)
+    assert os.path.isfile(path), path
 
 
 # ---------------------------------------------------------------------------------------------------------------------

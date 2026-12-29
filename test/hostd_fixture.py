@@ -33,6 +33,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
 import installed_contract  # noqa: E402  the installed domains, never a sibling's checkout
 
+# build_pins writes the code that decided a verdict (plugin-hostd's tests/qual_fixture.py, writes_deciding)
+DECIDING = True
 PLACEHOLDER = {"TEXT": "x", "INTEGER": 0, "REAL": 0.0}
 
 
@@ -94,8 +96,9 @@ def build(out, cells, user_version=None, bad_word=False, schema=None):
                ("plugin-qualify.qualification-record/1", "0" * 40))
     if bad_word:
         # the version of the machine domain the store says it was written under: the installed document's, the one the
-        # reader checks the word against (plugin-hostd-contract ships it; tools/installed_contract.py finds it)
-        machine = json.loads(installed_contract.domain_document("machine", "plugin-hostd-contract"))["info"]["version"]
+        # reader checks the word against (tools/installed_contract.py finds it, and names the package that ships it)
+        machine = json.loads(installed_contract.domain_document(
+            "machine", installed_contract.DOMAIN_PACKAGE["machine"]))["info"]["version"]
         db.execute("INSERT INTO store_domain (domain, version) VALUES ('machine', ?)", (machine,))
         db.execute("INSERT INTO word_check (tbl, col, domain, item) VALUES ('record', 'mc_arch', 'machine', 'MACHINE_ARCHES')")
     set_id = fill(db, "record_set", {"host_class": "x86-64", "name": "fixture", "tier": "reference"})
@@ -129,9 +132,9 @@ def build_pins(out, records, user_version=None, no_figures=(), schema=None):
     """Write a store fixture of records that give pins (docs/pins-from-the-store.md): each record a
     dict of format, uri (the CLAP id or the LV2 URI), files [(path, sha256)] in byte order of the path (the first is the
     binary), layout (scheme, sha256), rating (the omx-clap-host verdict's), and optionally measured (1), reasons
-    [(rating, code)], steps [(step, result)], history [(history class, [(host, measured, adjusted)])], unpinnable,
-    host_class (x86-64). One cell, 48000/256, claimed. Written to a
-    temporary file renamed over out, as the store's writer replaces a layer"""
+    [(rating, code)], steps [(step, result)], history [(history class, [(host, measured, adjusted)])] of a plugin that crashed, unpinnable,
+    host_class (x86-64). One cell, 48000/256, claimed. Several records of one plugin (the same binary, format and uri) are
+    of host classes of their own. Written to a temporary file renamed over out, as the store's writer replaces a layer"""
     schema = schema or schema_path()
     if user_version is None:
         user_version = schema_version()
@@ -145,10 +148,14 @@ def build_pins(out, records, user_version=None, no_figures=(), schema=None):
     db.execute("INSERT INTO store_info (one, user_layer, record_schema, built_from) VALUES (1, 0, ?, ?)",
                ("plugin-qualify.qualification-record/1", "0" * 40))
     set_id = fill(db, "record_set", {"host_class": "x86-64", "name": "fixture", "tier": "reference"})
+    plugins = {}
     for n, r in enumerate(records):
         files = r["files"]
         cls = r.get("host_class", "x86-64")
-        pid = fill(db, "plugin", {"sha256": files[0][1], "format": r["format"], "uri": r["uri"]})
+        key = (files[0][1], r["format"], r["uri"])
+        if key not in plugins:
+            plugins[key] = fill(db, "plugin", dict(zip(("sha256", "format", "uri"), key)))
+        pid = plugins[key]
         rid = fill(db, "record", {"plugin_id": pid, "set_id": set_id, "host_class": cls, "offer": "default",
                                   "name": "%s@%d" % (r["uri"], n), "probe_sha256": sha("0"), "binary_path": files[0][0],
                                   "layout_scheme": r["layout"][0], "layout_sha256": r["layout"][1],
@@ -157,14 +164,16 @@ def build_pins(out, records, user_version=None, no_figures=(), schema=None):
             fill(db, "record_file", {"record_id": rid, "ord": o, "path": path, "sha256": digest})
         fill(db, "verdict", {"record_id": rid, "ord": 0, "host": "omx-clap-host", "measured": r.get("measured", 1),
                              "rating": r["rating"], "qualified": 1 if r["rating"] == "suitable" else 0,
-                             "hosting": "isolated", "arm": "run"})
+                             "hosting": "isolated", "arm": "run",
+                             "deciding": next((c for rating, c in r.get("reasons", ()) if rating == r["rating"]), None)})
         for o, (rating, code) in enumerate(r.get("reasons", ())):
             fill(db, "reason", {"record_id": rid, "verdict_ord": 0, "ord": o, "dimension": "rtSafety", "rating": rating,
                                 "code": code})
         for o, (step, result) in enumerate(r.get("steps", ())):
             fill(db, "run_step", {"record_id": rid, "ord": o, "step": step, "result": result})
         for h, (klass, verdicts) in enumerate(r.get("history", ())):
-            fill(db, "record_history", {"record_id": rid, "ord": h, "host_class": klass, "file": "history", "at": "x", "found": 1})
+            fill(db, "record_history", {"record_id": rid, "ord": h, "host_class": klass, "file": "history", "at": "x", "found": 1,
+                                        "summary_crashed": 1, "summary_raises_xruns": 0})
             for o, (host, measured, adjusted) in enumerate(verdicts):
                 fill(db, "history_verdict", {"record_id": rid, "history_ord": h, "ord": o, "host": host, "measured": measured,
                                              "adjusted": adjusted, "move": "demote", "reason": "history.crashed"})

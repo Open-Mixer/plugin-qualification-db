@@ -30,6 +30,8 @@ OMXC_CFLAGS   ?= $(shell pkg-config --cflags omx-contract)
 # <plugin-db/pin.h>: the digest of a file, which the migration from 3 to 4 rehashes installed files with (spec 3.8)
 PIN_CFLAGS    ?= $(shell pkg-config --cflags plugin-db)
 PIN_LIBS      ?= $(shell pkg-config --libs libcrypto)
+# <plugin-hostd-protocol/surface.h>: phd_utf8_valid, the one check of UTF-8 (header only)
+PHD_CFLAGS    ?= $(shell pkg-config --cflags plugin-hostd-protocol)
 # the contract directory libomx-contract-domain was built for: omx_domain_open() reads it, and the scope tests redirect it
 CONTRACTDIR   ?= $(shell pkg-config --variable=contractdir omx-contract-domain)
 VERSION  ?= $(shell sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' debian/changelog)
@@ -74,12 +76,17 @@ $(BUILD)/pqdb_words.h: schema/word-columns.tsv | $(BUILD)
 	      for (i = 1; i <= n; i++) { k = index(it[i], ":"); if (k < 2 || k == length(it[i])) { print "word-columns.tsv:" NR ": " it[i] " is not <domain>:<ITEM>" > "/dev/stderr"; exit 1 } \
 	        s = s (i > 1 ? ", " : "") "{ \"" substr(it[i], 1, k - 1) "\", \"" substr(it[i], k + 1) "\" }" } \
 	      printf "    { \"%s\", \"%s\", ITEMS(%s) },\n", $$1, $$2, s }' schema/word-columns.tsv || exit 1; \
-	  printf '};\n'; } > $@.tmp && mv $@.tmp $@
+	  printf '};\n'; \
+	  awk -F '\t' '/^#/ || NF == 0 { next } { n = split($$3, it, " "); for (i = 1; i <= n; i++) { d = substr(it[i], 1, index(it[i], ":") - 1); \
+	      if (!(d in seen)) { seen[d] = 1; s = s (c++ ? ", " : "") "\"" d "\"" } } } \
+	    END { printf "/* the domains the words come from, in their first column'"'"'s order: tools/qualification_db.py DOMAINS */\n"; \
+	      printf "static const char *const DOMAINS[] = { %s };\n#define NDOMAINS %d\n", s, c }' schema/word-columns.tsv || exit 1; \
+	  } > $@.tmp && mv $@.tmp $@
 
 # only pqdb_* is exported: src/pqdb.map names it and hides the rest
 $(BUILD)/$(SONAME): src/pqdb.c src/pqdb_record.c src/pqdb_record.h src/pqdb_write.c src/pqdb_record_map.h src/pqdb_check.h src/pqdb_internal.h src/pqdb.map \
                     $(PQDB_H) $(BUILD)/pqdb_sql.h $(BUILD)/pqdb_words.h | $(BUILD)
-	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -fPIC $(INC) -I$(BUILD) $(PIN_CFLAGS) $(SQLITE_CFLAGS) $(DOMAIN_CFLAGS) $(OMXC_CFLAGS) -shared \
+	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -fPIC $(INC) -I$(BUILD) $(PIN_CFLAGS) $(PHD_CFLAGS) $(SQLITE_CFLAGS) $(DOMAIN_CFLAGS) $(OMXC_CFLAGS) -shared \
 	  -Wl,-soname,$(SONAME) -Wl,--version-script=src/pqdb.map $(LDFLAGS) src/pqdb.c src/pqdb_record.c src/pqdb_write.c -o $@ $(SQLITE_LIBS) $(DOMAIN_LIBS) $(PIN_LIBS)
 	ln -sf $(SONAME) $(BUILD)/libplugin-qualification-db.so
 
@@ -141,7 +148,7 @@ check: $(BUILD)/test_reader $(BUILD)/plugin-qualification-db $(BUILD)/shim.so $(
 	sh test/test_record_map.sh
 	sh test/test_word_columns.sh
 	sh test/test_check_shim.sh $(CC)
-	python3 test/test_writer.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR)
+	python3 test/test_writer.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR) $(abspath $(BUILD)/shim.so)
 	python3 test/test_writer_parity.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR)
 	sh test/test_rehash.sh $(BUILD)/test_reader $(CONTRACTDIR) $(BUILD)/pin_digest
 	PDQ_PIN_DIGEST=$(abspath $(BUILD)/pin_digest) python3 tools/test-elf-load-records.py
@@ -172,13 +179,12 @@ check-hostd: $(BUILD)/$(SONAME)
 	@test -x $(HOSTD_STORE_TESTS) || { echo "check-hostd: no $(HOSTD_STORE_TESTS): install plugin-hostd-tests" >&2; exit 2; }
 	$(HOSTD_STORE_TESTS) --reader $(abspath $(BUILD)/$(SONAME)) --writer $(abspath test/hostd_fixture.py)
 
-# The contract ratchet (omx-contract's omx-contract-ratchet, docs/contract-ratchet.md there; never a copy here, #164): every
-# exported function a change touches states PRE: and POST: (or doxygen's @pre and @post) in its doc comment and checks its PRE;
-# judged against the merge base with devel (CONTRACT_BASE=<ref> names another), so only touched code is held to it and
-# nothing is rewritten in bulk. OMX_CONTRACT_RATCHET=<command> runs another build of the tool.
+# The contract ratchet (omx-contract's omx-contract-ratchet, installed with omx-contract; never a copy here): every function
+# a change touches, internal ones too, states PRE: and POST: (or doxygen's @pre and @post) in its doc comment and checks
+# both, and a C struct that keeps state between calls says its invariant and checks it. Judged against the merge base with
+# origin/devel (CONTRACT_BASE=<ref> names another), so only touched code is held to it. CI runs it on every pull request.
 OMX_CONTRACT_RATCHET ?= omx-contract-ratchet
 .PHONY: contract-ratchet
 contract-ratchet:
-	$(OMX_CONTRACT_RATCHET) --self-test c py
-	$(OMX_CONTRACT_RATCHET) c . --src include --src src
-	$(OMX_CONTRACT_RATCHET) py . --src tools
+	$(OMX_CONTRACT_RATCHET) --self-test
+	$(OMX_CONTRACT_RATCHET) .

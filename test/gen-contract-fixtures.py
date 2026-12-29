@@ -10,6 +10,10 @@ this script is how they were made and how to change them. Three directories:
   contract-old               the same as good, but qualification at 1.0.0 (a store checked against 1.1.0 is too new for it)
   contract-groupable-two     the same as good, but QUALIFICATION_GROUPABLE_CONDITIONAL_CODES also holds
                              hosting.rt-safety.allocations: the reader's rule follows the document
+  contract-param-moved       the same as good, but a code kind's parameter moved (W4): no-jack-client takes an
+                             integer too; a reader that keeps its own list of kinds is red on it
+
+A code kind's parameter is its word's x-param (W4, owner ruling 2026-12-21): resp an integer, signal a word of PROBE_SIGNALS.
 """
 import json, os, re, sys
 
@@ -26,6 +30,8 @@ WORDS = {
         "MACHINE_FAMILIES": ["cortex-a76", "zen4"],
         "MACHINE_CORE_BANDS": ["cores-4", "cores-8"],
         "MACHINE_CLOCK_BANDS": ["ghz-2", "ghz-3"]}),
+    # plugin-hostd-protocol's pin domain: the pin verdicts, one owner, the words the reader reads at open
+    "pin": ("1.0.0", {"PIN_VERDICTS": ["in-process", "isolated", "refused"]}),
     "probe": ("1.0.0", {
         "PROBE_REASONS": ["on-request"],
         "PROBE_OUTCOMES": ["probe.ok", "probe.crashed"],
@@ -35,8 +41,8 @@ WORDS = {
         "QUALIFICATION_SET_TIERS": ["reference", "provisional", "hardware"],
         "QUALIFICATION_HOST_PROFILES": ["omx-clap-host", "openmixer-console"],
         "QUALIFICATION_ADAPTER_HOSTS": ["omx-clap-host", "mod-host", "jalv"],
-        # plugin-qualify's PIN_VERDICTS (src/pins-file.ts); HISTORY_REASON and the blockers of blockers()
-        # (src/history-adjust.ts), and the moves
+        # the store's history_verdict columns still name this copy (until the store's next user_version moves them to
+        # pin:PIN_VERDICTS); HISTORY_REASON and the blockers of blockers() (src/history-adjust.ts), and the moves
         "QUALIFICATION_PIN_VERDICTS": ["in-process", "isolated", "refused"],
         "QUALIFICATION_HISTORY_BLOCKERS": ["refused", "unknown", "no-deciding-reason"],
         "QUALIFICATION_HISTORY_MOVES": ["demote", "promote", "none"],
@@ -56,6 +62,8 @@ WORDS = {
         "QUALIFICATION_MEASUREMENT_VOICE_BASES": ["declared", "probe"],
         "QUALIFICATION_STEP_RESULTS": ["ok", "safe", "unsafe", "refused", "not-asked", "isolated", "not-run", "off", "cores"],
         "QUALIFICATION_GROUPABLE_CONDITIONAL_CODES": ["hosting.rt-safety.own-threads"],
+        "QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES": ["hosting.rt-safety.violations-in-run",
+                                                      "hosting.rt-safety.violations-under-notes"],
         # how deep a record's run went (record.depth, user_version 6): the words of the qualification domain's item
         "QUALIFICATION_DEPTHS": ["quick", "full"]}),
 }
@@ -64,19 +72,27 @@ def camel(w):
     parts = re.split(r"[^A-Za-z0-9]+", w)
     return parts[0] + "".join(p[:1].upper() + p[1:] for p in parts[1:])
 
-def doc(domain, version, items):
+# the x-param of each code kind that takes one, as plugin-qualification's domain declares it
+SIGNALS = {"$ref": "https://openmixer.org/contract/probe#/components/schemas/PROBE_SIGNALS"}
+X_PARAM = {"QUALIFICATION_ADAPTER_CODE_KINDS": {"resp": {"type": "integer"}, "signal": SIGNALS}}
+
+def doc(domain, version, items, params=None):
+    params = X_PARAM if params is None else params
     schemas = {}
     for item, words in items.items():
         schemas[item] = {
             "description": "The words of %s." % item,
             "x-since": "1.0.0",
-            "oneOf": [{"const": w, "title": camel(w), "description": "The word %s." % w, "x-code": i}
+            "oneOf": [dict({"const": w, "title": camel(w), "description": "The word %s." % w, "x-code": i},
+                           **({"x-param": params[item][w]} if w in params.get(item, {}) else {}))
                       for i, w in enumerate(words)]}
+    info = {"title": "The %s fixture" % domain, "version": version, "x-owner": "fixture", "x-stability": "experimental"}
+    if domain == "qualification":
+        info["x-requires"] = ["probe"]
     return {"$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "https://openmixer.org/contract/" + domain,
             "x-omx-contract": "0.23",
-            "info": {"title": "The %s fixture" % domain, "version": version, "x-owner": "fixture",
-                     "x-stability": "experimental"},
+            "info": info,
             "components": {"schemas": schemas}}
 
 def write(root, variant):
@@ -89,13 +105,18 @@ def write(root, variant):
             version = "1.0.0"
         if variant == "groupable-two" and domain == "qualification":
             items["QUALIFICATION_GROUPABLE_CONDITIONAL_CODES"].append("hosting.rt-safety.allocations")
+        if variant == "no-own-chain" and domain == "qualification":
+            del items["QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES"]
+        if variant == "own-chain-17" and domain == "qualification":
+            items["QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES"] = ["code-%02d" % i for i in range(17)]
+        params = {"QUALIFICATION_ADAPTER_CODE_KINDS": dict(X_PARAM["QUALIFICATION_ADAPTER_CODE_KINDS"], **{"no-jack-client": {"type": "integer"}})} if variant == "param-moved" else None
         d = os.path.join(root, "contract-" + variant, domain)
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, domain + ".json"), "w") as f:
-            json.dump(doc(domain, version, items), f, indent=2)
+            json.dump(doc(domain, version, items, params), f, indent=2)
             f.write("\n")
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "fixtures")
-    for v in ("good", "no-conditional", "old", "groupable-two"):
+    for v in ("good", "no-conditional", "old", "groupable-two", "param-moved", "no-own-chain", "own-chain-17"):
         write(out, v)

@@ -9,7 +9,7 @@ Without arguments every set under records/ is checked. A set passes when:
 
 - its provenance.json is plugin-qualify.distributed-provenance/1, names the set and host class of its directory,
   and the package plugin-qualification-db-<host class>-<set>, and its hostProfile and host classes are words of the
-  `qualification` domain (plugin-hostd's, read from OMX_CONTRACT_PATH, else the installed contract directory);
+  `qualification` domain (plugin-qualification's, read from OMX_CONTRACT_PATH, else the installed contract directory);
 - every *.qualification.json is a plugin-qualify.qualification-record/1 with its binary's files and its probe output
   beside it, whose size and SHA-256 are the ones the record names (a record with no verdict for the provenance's
   hostProfile is counted and named, not refused: the sync only skips it under that host);
@@ -52,7 +52,8 @@ COMPARISON = ".comparison.json"
 SUMMARY = "comparison-summary.json"
 COMPARISON_SCHEMA = "plugin-qualify.comparison-record/1"
 SUMMARY_SCHEMA = "plugin-qualify.comparison-summary/1"
-HOSTS = ("omx-clap-host", "plugin-hostd", "mod-host", "jalv")
+# the hosts a comparison runs: QUALIFICATION_ADAPTER_HOSTS of the qualification domain, read where it is used
+HOSTS_ITEM = "QUALIFICATION_ADAPTER_HOSTS"
 REFERENCES = ("mod-host", "jalv")
 CHECKS = {"loads", "instantiates", "output", "cycles", "soak", "rtSafe"}
 FIGURES = {"cpu", "latency"}
@@ -125,7 +126,13 @@ def record_cells(rec):
 
 
 def comparison_problems(rec):
-    """What makes a comparison record not one; the rules of plugin-qualify's comparisonRecordProblems, and the checks'."""
+    """What makes a comparison record not one; the rules of plugin-qualify's comparisonRecordProblems, and the checks'.
+    A host row names a word of QUALIFICATION_ADAPTER_HOSTS, read from the qualification domain.
+
+    PRE: rec is a parsed comparison record, a dict (checked).
+    POST: a list of the problems, each a string naming what is wrong; empty when the record is one."""
+    if not isinstance(rec, dict):
+        raise ValueError(f"comparison_problems: a record is a JSON object, not {type(rec).__name__}")
     out = []
     if rec.get("schema") != COMPARISON_SCHEMA:
         out.append(f"schema is {rec.get('schema')!r}")
@@ -142,7 +149,7 @@ def comparison_problems(rec):
     seen = set()
     for h in rows:
         host = h.get("host")
-        if host not in HOSTS:
+        if host not in qualification_words(HOSTS_ITEM):
             out.append(f"a row of the unknown host {host!r}")
             continue
         if host in seen:
@@ -164,6 +171,7 @@ def comparison_problems(rec):
             allowed = CHECK_RESULTS if k in CHECKS else FIGURE_RESULTS
             if not isinstance(c, dict) or c.get("result") not in allowed:
                 out.append(f"{host}: check {k} is {c.get('result') if isinstance(c, dict) else c!r}")
+    assert all(isinstance(x, str) for x in out), out
     return out
 
 

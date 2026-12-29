@@ -912,8 +912,9 @@ class Packaging(unittest.TestCase):
         self.assertNotIn("omx-clap-core-contract", spec)
 
     def test_the_build_names_no_contract_package_but_the_owners(self):
-        """A contract package the build reads no domain from is no build dependency: plugin-qualify-contract ships the
-        qualification files plugin-hostd-contract 0.21.0 took over, and the two cannot be installed together."""
+        """A contract package the build reads no domain from is no build dependency: a package that shipped a domain before
+        its owner's package does (plugin-qualify-contract, plugin-hostd-contract) holds the same file at its older versions,
+        and the two cannot be installed together."""
         control = self.read("debian", "control").split("\n\n")[0].replace("\n ", " ")
         deps = re.search(r"^Build-Depends: (.*)$", control, re.M).group(1)
         self.assertEqual(sorted(set(re.findall(r"(?m)([a-z0-9-]+-contract)(?:,|$)", deps))), list(self.CONTRACTS))

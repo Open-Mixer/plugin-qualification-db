@@ -1,3 +1,17 @@
+plugin-qualification-db (0.2.2) unstable; urgency=medium
+
+  * The owner of the machine domain is plugin-qualification: no build needs
+    plugin-hostd-contract.
+  * The contract ratchet runs in the one-command form of omx-contract
+    0.32.0; restated-words counts 30.
+  * The version is raised so the new build sorts above the served
+    0.2.1-2026112803.
+  * plugin-qualification-db-write breaks plugin-qualify and
+    plugin-qualification before 0.26.2: they do not pass the --depth and
+    --under-load that put requires, so every scan beside it stored nothing.
+
+ -- Pau Aliagas <linuxnow@gmail.com>  Wed, 23 Dec 2026 15:01:21 +0100
+
 plugin-qualification-db (0.2.1) unstable; urgency=medium
 
   * Release of the wave merged on devel.

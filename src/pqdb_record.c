@@ -9,6 +9,7 @@
 #include "pqdb_record.h"
 #include "pqdb_check.h"   /* OMXC_PRE, OMXC_POST: the checked conditions of every function touched */
 
+#include <omx-contract/json_write.h>
 #include <sqlite3.h>
 
 #include <errno.h>
@@ -43,25 +44,18 @@ static void bc(buf *b, char c) { bput(b, &c, 1); }
 static char last(const buf *b) { return b->n ? b->p[b->n - 1] : 0; }
 static void trunc_to(buf *b, size_t n) { b->n = n; if (b->p) b->p[n] = 0; }
 
+/** A JSON string literal, each byte spelled by omx-contract's one writer (<omx-contract/json_write.h>), into the buffer.
+ * PRE: b is a buffer and s a NUL-terminated string.
+ * POST: the literal is at the buffer's end, between its quotes, or the buffer's oom flag is set. */
 static void jstr(buf *b, const char *s)
 {
+    char esc[OMX_JSON_ESCAPE_MAX];
+    OMXC_PRE(b && s);
     bc(b, '"');
-    for (; *s; s++) {
-        unsigned char c = (unsigned char)*s;
-        switch (c) {
-        case '"': bs(b, "\\\""); break;
-        case '\\': bs(b, "\\\\"); break;
-        case '\b': bs(b, "\\b"); break;
-        case '\f': bs(b, "\\f"); break;
-        case '\n': bs(b, "\\n"); break;
-        case '\r': bs(b, "\\r"); break;
-        case '\t': bs(b, "\\t"); break;
-        default:
-            if (c < 0x20) { char u[8]; snprintf(u, sizeof u, "\\u%04x", c); bs(b, u); }
-            else bc(b, (char)c);
-        }
-    }
+    for (; *s; s++)
+        bput(b, esc, omx_json_escape_byte((unsigned char)*s, esc));
     bc(b, '"');
+    OMXC_POST(b->oom || last(b) == '"');
 }
 static void jint(buf *b, long long v) { char t[32]; snprintf(t, sizeof t, "%lld", v); bs(b, t); }
 

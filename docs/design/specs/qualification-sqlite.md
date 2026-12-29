@@ -35,9 +35,10 @@ The evidence:
   per layer and per entry, and names no place for shipped records. It is a different store with its own grammar; the
   judged layer plugin-qualify writes into it is derived from a record, not the record.
 - plugin-qualify PRODUCES the records and owns their format `plugin-qualify.qualification-record/1`
-  (`src/qualification-record.ts`); the `qualification` domain of their words is plugin-hostd's
-  (`contract.d/qualification/qualification.json`, `info.x-owner: plugin-hostd`), shipped in `plugin-hostd-contract`. It holds no record data of its own beyond test
-  fixtures.
+  (`src/qualification-record.ts`); the `qualification` domain of their words and the `machine` domain of their machine
+  class are plugin-qualification's, the repository of plugin-qualify (`contract.d/<domain>/<domain>.json`,
+  `info.x-owner: plugin-qualification`), shipped in `plugin-qualification-contract`. It holds no record data of its own
+  beyond test fixtures.
 
 The spec is this repository's first design spec; each is named by its date and topic.
 
@@ -48,10 +49,10 @@ The spec is this repository's first design spec; each is named by its date and t
 | record fields and their meaning | plugin-qualify (it writes each record) | plugin-qualify, in its record format | plugin-qualify |
 | words a record holds (ratings, reasons, dimensions, bases) | plugin-qualify | plugin-qualify, in a minor of the `qualification` domain | `qualification` (plugin-qualify) |
 | hosting codes in reasons (`hosting.*`) | omx-clap's hosting tables, copied by plugin-qualify | omx-clap | omx-clap's `hosting` domain (precondition 5; its exception has ended) |
-| probe outcomes, steps, reasons and signals (`probe.*`) | plugin-hostd's probe | plugin-hostd | the `probe` domain (plugin-hostd), read directly (precondition 4) |
+| probe outcomes, steps, reasons and signals (`probe.*`) | plugin-hostd's probe | plugin-hostd-protocol | the `probe` domain (plugin-hostd-protocol), read directly (precondition 4) |
 | the outcome of plugin-qualify's own memory bound (`probe.oom`) | plugin-qualify | plugin-qualify | `qualification` (plugin-qualify) |
 | adapter codes (`<host>.<kind>[-<parameter>]`) | plugin-qualify (it composes them) | plugin-qualify | `qualification`: the host profiles and the kinds; a signal parameter is a `probe` word |
-| the machine class of a probe (arch, core band, clock band) | plugin-hostd's probe | plugin-hostd | the `machine` domain (plugin-hostd), read directly |
+| the machine class of a probe (arch, core band, clock band) | plugin-hostd's probe | plugin-qualification | the `machine` domain (plugin-qualification), read directly |
 | plugin key (SHA-256, format, uri) | plugin-qualify, from the binary | nobody: it is the bytes | plugin-db: the formats are plugin-db's words, checked against plugin-db's own published item, never a copy (section 3.4) |
 | package fields (format, distro, arch words) | the measuring run (none today) | plugin-qualify's record format | `qualification`, the `package` object precondition 1 adds |
 | the database layout, `user_version`, the reader | this repository | this repository | plugin-qualification-db |
@@ -82,8 +83,8 @@ and its DDL holds no list of words.
 | file | path | shipped or written by | opened |
 | --- | --- | --- | --- |
 | base database | `/usr/share/omx/qualification/qualification.sqlite` | the package `plugin-qualification-db-base`, one per architecture, built at package build from `records/` | read only, immutable |
-| user layer, user scope | `<home>/.local/share/omx/qualification/qualification.sqlite`: the XDG data directory's default, `<home>` from `getpwuid(geteuid())`; `XDG_DATA_HOME` is not read | plugin-qualify-sync of that user, the only writer of its records (section 6.1); nobody before the consumer switch | read only by readers; read-write by the writer only |
-| user layer, system scope | `/var/lib/omx/qualification/qualification.sqlite` (the place of today's system `qualification_dir`, whose files nothing reads after the switch) | `plugin-qualify-sync --system`, the only writer of its records (section 6.1) | the same |
+| user layer, user scope | `<home>/.local/share/omx/qualification/qualification.sqlite`: the XDG data directory's default, `<home>` from `getpwuid(geteuid())`; `XDG_DATA_HOME` is not read | the processes of that user that write records: plugin-qualify-sync, plugin-qualify's `judge`, the command's `put` (section 6.1) | read only by readers; read-write by the writer only |
+| user layer, system scope | `/var/lib/omx/qualification/qualification.sqlite` (the place of today's system `qualification_dir`, whose files nothing reads after the switch) | the same with `--system`, as root (section 6.1) | the same |
 | the DDL | `schema/qualification.sql` in this repository; installed as `<datadir>/plugin-qualification-db/qualification.sql` by `plugin-qualification-db-schema` (section 7), named by the `schema` variable of `plugin-qualification-db.pc` (`pkg-config --variable=schema plugin-qualification-db`) | read by the writer at build and when it creates a user layer, and by test fixtures, from the installed file, with no checkout | |
 
 The base database sits beside today's `<host class>/<set>/` directories, which stay as they are until the consumer
@@ -633,8 +634,10 @@ their owners before change 2 merges:
 2. **plugin-db: its address formats as a domain item.** The formats `clap` and `lv2` stay plugin-db's words; the store
    checks them against plugin-db's own published list. `PLUGIN_DB_ADDRESS_FORMATS` moves from `data/db.json` (the
    older rendered layout, `contract.d/plugin-db`) to a `plugin-db` domain, its one source, which the loader opens.
-3. **plugin-hostd: `MACHINE_FAMILIES`** in its `machine` domain (the CPU families the probe writes).
+3. **plugin-hostd: `MACHINE_FAMILIES`** in its `machine` domain (the CPU families the probe writes). Published; the
+   domain is plugin-qualification's today.
 4. **plugin-hostd: a `probe` domain** with the probe's reasons, outcomes, steps and signals, which the probe reads.
+   Published; the domain is plugin-hostd-protocol's today.
 5. **omx-clap: a `hosting` domain** with its hosting codes, moved from `data/hosting*.json` to the domain as their
    one source. Published: see the exception below, which has ended.
 
@@ -671,50 +674,50 @@ its column's items holds, naming the record file, the JSON path and the word.
 | column(s) | owner | domain | item | today |
 | --- | --- | --- | --- | --- |
 | `plugin.format` | plugin-db | `plugin-db` | `PLUGIN_DB_ADDRESS_FORMATS` (`clap`, `lv2`) | published by the plugin-db precondition; today only in `data/db.json` |
-| `record_set.host_class`, `record.host_class` | plugin-hostd | `qualification` | `QUALIFICATION_HOST_CLASSES` (`rpi5`, `x86-64`) | added; the existing `QUALIFICATION_MACHINE_CLASSES` holds `desk`, `raspberry-pi-4`, `raspberry-pi-5`, words no record holds |
-| `record_set.tier` | plugin-hostd | `qualification` (plugin-hostd's domain) | `QUALIFICATION_SET_TIERS` (`reference`, `provisional`, `hardware`) | added |
-| `record_set.host_profile`, `verdict.host`, `cost_entry.host`, `tier.host` | plugin-hostd | `qualification` | `QUALIFICATION_HOST_PROFILES` (`omx-clap-host`, `openmixer-console`, ...) | added |
-| `record.adapter_host` | plugin-hostd | `qualification` | `QUALIFICATION_ADAPTER_HOSTS`: the hosts an adapter runs a plugin under (`omx-clap-host`, `mod-host`, `jalv`), not the judge's profiles; plugin-qualify names its words | added |
-| `set_setting.key` | plugin-hostd | `qualification` | `QUALIFICATION_SYNC_SETTINGS` (plugin-qualify-sync's setting keys) | added |
-| `record.offer` | plugin-hostd | `qualification` | `QUALIFICATION_OFFERS` (`default`, `custom`) | added |
+| `record_set.host_class`, `record.host_class` | plugin-qualification | `qualification` | `QUALIFICATION_HOST_CLASSES` (`rpi5`, `x86-64`) | added; the existing `QUALIFICATION_MACHINE_CLASSES` holds `desk`, `raspberry-pi-4`, `raspberry-pi-5`, words no record holds |
+| `record_set.tier` | plugin-qualification | `qualification` | `QUALIFICATION_SET_TIERS` (`reference`, `provisional`, `hardware`) | added |
+| `record_set.host_profile`, `verdict.host`, `cost_entry.host`, `tier.host` | plugin-qualification | `qualification` | `QUALIFICATION_HOST_PROFILES` (`omx-clap-host`, `openmixer-console`, ...) | added |
+| `record.adapter_host` | plugin-qualification | `qualification` | `QUALIFICATION_ADAPTER_HOSTS`: the hosts an adapter runs a plugin under (`omx-clap-host`, `mod-host`, `jalv`), not the judge's profiles; plugin-qualify names its words | added |
+| `set_setting.key` | plugin-qualification | `qualification` | `QUALIFICATION_SYNC_SETTINGS` (plugin-qualify-sync's setting keys) | added |
+| `record.offer` | plugin-qualification | `qualification` | `QUALIFICATION_OFFERS` (`default`, `custom`) | added |
 | `record.depth` | plugin-qualification | `qualification` | `QUALIFICATION_DEPTHS` (`quick`, `full`: how deep the run that measured the record went) | added at user_version 6 (section 3.11), with the qualification domain's move to plugin-qualification-contract |
-| `record.pkg_format` | plugin-hostd | `qualification` | `QUALIFICATION_PACKAGE_FORMATS` (`deb`, `rpm`) | added (the `package` object) |
-| `record.pkg_distro` | plugin-hostd | `qualification` | `QUALIFICATION_PACKAGE_DISTROS` (`trixie`, `fc44`, `fc45`, ...) | added (the `package` object) |
-| `record.pkg_arch` | plugin-hostd | `qualification` | `QUALIFICATION_PACKAGE_ARCHES` (`arm64`, `amd64`, `all`, `aarch64`, `x86_64`, `noarch`) | added (the `package` object) |
-| `record.mc_arch` | plugin-hostd | `machine` | `MACHINE_ARCHES` | exists (1.0.0) |
-| `record.mc_core_band` | plugin-hostd | `machine` | `MACHINE_CORE_BANDS` | exists |
-| `record.mc_clock_band` | plugin-hostd | `machine` | `MACHINE_CLOCK_BANDS` | exists |
-| `record.mc_family` | plugin-hostd | `machine` | `MACHINE_FAMILIES` | added by plugin-hostd in the same wave |
-| `record.probe_reason` | plugin-hostd | `probe` | `PROBE_REASONS` (`on-request`, ...) | added (precondition 4) |
-| `record.probe_outcome`, `cell.outcome`, `probe_end.outcome`, `memory_run_cell.outcome` | plugin-hostd | `probe`, `qualification` | `PROBE_OUTCOMES` (the probe's: `probe.ok`, `probe.crashed`, `probe.memory-limit`, ...) and `QUALIFICATION_MEMORY_BOUND_OUTCOMES` (`probe.oom`, which plugin-qualify writes when its own RLIMIT_DATA bound ends a run) | added (preconditions 4 and 1) |
-| `probe_end.step` | plugin-hostd | `probe` | `PROBE_STEPS` | added (precondition 4) |
-| `probe_end.signal` | plugin-hostd | `probe` | `PROBE_SIGNALS` (`SIGSEGV`, `SIGABRT`, ...) | added (precondition 4) |
+| `record.pkg_format` | plugin-qualification | `qualification` | `QUALIFICATION_PACKAGE_FORMATS` (`deb`, `rpm`) | added (the `package` object) |
+| `record.pkg_distro` | plugin-qualification | `qualification` | `QUALIFICATION_PACKAGE_DISTROS` (`trixie`, `fc44`, `fc45`, ...) | added (the `package` object) |
+| `record.pkg_arch` | plugin-qualification | `qualification` | `QUALIFICATION_PACKAGE_ARCHES` (`arm64`, `amd64`, `all`, `aarch64`, `x86_64`, `noarch`) | added (the `package` object) |
+| `record.mc_arch` | plugin-qualification | `machine` | `MACHINE_ARCHES` | exists (1.0.0) |
+| `record.mc_core_band` | plugin-qualification | `machine` | `MACHINE_CORE_BANDS` | exists |
+| `record.mc_clock_band` | plugin-qualification | `machine` | `MACHINE_CLOCK_BANDS` | exists |
+| `record.mc_family` | plugin-qualification | `machine` | `MACHINE_FAMILIES` | added by plugin-hostd in the same wave |
+| `record.probe_reason` | plugin-hostd-protocol | `probe` | `PROBE_REASONS` (`on-request`, ...) | added (precondition 4) |
+| `record.probe_outcome`, `cell.outcome`, `probe_end.outcome`, `memory_run_cell.outcome` | plugin-hostd-protocol, plugin-qualification | `probe`, `qualification` | `PROBE_OUTCOMES` (the probe's: `probe.ok`, `probe.crashed`, `probe.memory-limit`, ...) and `QUALIFICATION_MEMORY_BOUND_OUTCOMES` (`probe.oom`, which plugin-qualify writes when its own RLIMIT_DATA bound ends a run) | added (preconditions 4 and 1) |
+| `probe_end.step` | plugin-hostd-protocol | `probe` | `PROBE_STEPS` | added (precondition 4) |
+| `probe_end.signal` | plugin-hostd-protocol | `probe` | `PROBE_SIGNALS` (`SIGSEGV`, `SIGABRT`, ...) | added (precondition 4) |
 | `record.crash_step` | plugin-hostd-protocol | `probe` | `PROBE_STEPS` (`reactivate`, `rt-safety`, ...) | user_version 7 (section 3.12) |
 | `record.crash_signal` | plugin-hostd-protocol | `probe` | `PROBE_SIGNALS` | user_version 7 (section 3.12) |
-| `record.adapter_code`, `adapter_cell.code` | plugin-hostd | `qualification`, `probe` | an adapter code, checked in parts (below): `QUALIFICATION_ADAPTER_HOSTS`, `QUALIFICATION_ADAPTER_CODE_KINDS` (`resp`, `signal`, `no-jack-client`, `silent-under-note`, ...) and, for `signal`, `PROBE_SIGNALS` | added (preconditions 1 and 4) |
-| `verdict.rating`, `tier.rating`, `reason.rating` | plugin-hostd | `qualification` | `QUALIFICATION_MEASUREMENT_VERDICT_RATINGS` | exists (1.1.0) |
-| `verdict.hosting`, `tier_offered.tier` | plugin-hostd | `qualification` | `QUALIFICATION_VERDICT_HOSTINGS` (`isolated`, `in-process`: the hosting paths, as `verdict.hosting` and `tiers.offeredOn[]` write them) | added |
-| `verdict.arm` | plugin-hostd | `qualification` | `QUALIFICATION_VERDICT_ARMS` (`declaration`, `run`) | added |
-| `verdict.deciding`, `tier.deciding`, `reason.code` | omx-clap, plugin-hostd | `hosting`, `probe`, `qualification` | the `HOSTING_*` codes items, `PROBE_OUTCOMES`, `QUALIFICATION_MEMORY_BOUND_OUTCOMES`, and an adapter code checked in parts: today's values come from all of them | added (preconditions 1, 4 and 5) |
+| `record.adapter_code`, `adapter_cell.code` | plugin-qualification, plugin-hostd-protocol | `qualification`, `probe` | an adapter code, checked in parts (below): `QUALIFICATION_ADAPTER_HOSTS`, `QUALIFICATION_ADAPTER_CODE_KINDS` (`resp`, `signal`, `no-jack-client`, `silent-under-note`, ...) and, for `signal`, `PROBE_SIGNALS` | added (preconditions 1 and 4) |
+| `verdict.rating`, `tier.rating`, `reason.rating` | plugin-qualification | `qualification` | `QUALIFICATION_MEASUREMENT_VERDICT_RATINGS` | exists (1.1.0) |
+| `verdict.hosting`, `tier_offered.tier` | plugin-qualification | `qualification` | `QUALIFICATION_VERDICT_HOSTINGS` (`isolated`, `in-process`: the hosting paths, as `verdict.hosting` and `tiers.offeredOn[]` write them) | added |
+| `verdict.arm` | plugin-qualification | `qualification` | `QUALIFICATION_VERDICT_ARMS` (`declaration`, `run`) | added |
+| `verdict.deciding`, `tier.deciding`, `reason.code` | omx-clap, plugin-hostd-protocol, plugin-qualification | `hosting`, `probe`, `qualification` | the `HOSTING_*` codes items, `PROBE_OUTCOMES`, `QUALIFICATION_MEMORY_BOUND_OUTCOMES`, and an adapter code checked in parts: today's values come from all of them | added (preconditions 1, 4 and 5) |
 | `not_measured.code`, `unmeasured.code`, `cell.latency_code` | omx-clap | `hosting` | the `HOSTING_*` codes items | added (precondition 5) |
-| `reason.dimension`, `unmeasured.dimension`, `not_measured.dimension` | plugin-hostd | `qualification` | `QUALIFICATION_MEASUREMENT_DIMENSIONS` | exists; the move adds `memory`, `hostAdmission` and `memoryGrowth` (`not_measured.dimension` holds the last) |
-| `reason_param.name`, `adapter_param.name`, `adapter_cell_param.name` | plugin-hostd | `qualification` | `QUALIFICATION_REASON_PARAMS` (`rate`, `quantum`, `blocks`, ...; the adapter params' keys `notes`, `peak`, `quantum`, `rate`, `resp`, `step` are in it too) | added |
-| `reason_param.word`, `adapter_param.word`, `adapter_cell_param.word` | plugin-hostd | `qualification` | `QUALIFICATION_REASON_PARAM_WORDS` (`yes`, `perInstance`, `add`, `remove`: `step` names the mod-host command that did not answer, `add` or `remove`), `QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS` (the word of `unmeasuredReason`, why a memory figure was not measured) and `QUALIFICATION_MEMORY_LIMIT_MECHANISMS` (the word of `memoryLimitMechanism`, the bound a cost reason's cell ended at), and the probe's `PROBE_STEPS` and `PROBE_SIGNALS` (the words of a crash reason's `step` and `signal`, section 3.12) | added; `remove` added for plugin-qualification#169 (section 9, ruling 12); the unmeasured reasons added for plugin-qualify 0.21.3's `hosting.memory.unmeasured`; the memory limit mechanisms at user_version 5 (section 3.10, plugin-hostd#423); the probe steps and signals at user_version 7 (section 3.12) |
-| `tier.tier` | plugin-hostd | `qualification` | `QUALIFICATION_RECORD_TIERS` (`inProcess`, `isolated`: the keys of `tiers`) | added |
-| `cell.latency_unmeasured_reason`, `cell.mem_unmeasured_reason` | plugin-hostd | `qualification` | `QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS` | exists; it holds every value of both columns today (`voices-unknown`, `probe-error`, `not-attempted`, ...). `QUALIFICATION_RESOURCE_UNMEASURED_REASONS` (`unmeasured-on-class`, `limit-exceeded`) is the resource budget's, and no record holds its words |
-| `cell.voices_basis`, `cost_entry.voices_basis`, `cell.mem_basis` | plugin-hostd | `qualification` | `QUALIFICATION_MEASUREMENT_VOICE_BASES` | exists |
-| `cell.mem_limit_mechanism`, `memory_run_cell.mem_limit_mechanism` | plugin-hostd | `qualification` | `QUALIFICATION_MEMORY_LIMIT_MECHANISMS` (`rlimit-data`) | added |
-| `cell.note_sweep_dialect` | plugin-hostd | `qualification` | `QUALIFICATION_NOTE_SWEEP_DIALECTS` (`midi`, `clap`) | added |
-| `run_step.step` | plugin-hostd | `qualification` | `QUALIFICATION_RUN_STEPS` (`scan`, `describe`, `probe`, `rt-safety`, `isolated`, `pool`) | added |
-| `run_step.result` | plugin-hostd | `qualification`, `probe` | `QUALIFICATION_STEP_RESULTS` (`ok`, `safe`, `unsafe`, `refused`, `not-asked`, ...), `PROBE_OUTCOMES` and `QUALIFICATION_MEMORY_BOUND_OUTCOMES` (a step ends `probe.oom` when plugin-qualify's own bound stops it) | added |
-| `run_step.code` | plugin-hostd | `qualification` | `QUALIFICATION_STEP_CODES` (`isolated.not-added`, `pool.not-watched`, ...) | added |
-| `rejudged_owe.code` | plugin-hostd | `qualification` | `QUALIFICATION_REJUDGE_OWES` | added |
-| `rejudged_owe.measurement` | plugin-hostd | `qualification` | `QUALIFICATION_REJUDGE_MEASUREMENTS` | added |
-| `history_verdict.host` | plugin-hostd | `qualification` | `QUALIFICATION_HOST_PROFILES` | exists |
-| `history_verdict.measured`, `.adjusted` | plugin-hostd | `qualification` | `QUALIFICATION_PIN_VERDICTS` (the `PIN_VERDICTS` of `pins-file.ts`: `in-process`, `isolated`, `refused`) | added |
-| `history_verdict.move` | plugin-hostd | `qualification` | `QUALIFICATION_HISTORY_MOVES` (`demote`, `promote`, `none`) | added |
-| `history_verdict.reason` | plugin-hostd | `qualification` | `QUALIFICATION_HISTORY_REASONS` (`history.crashed`, `history.steady`, `history.no-record`, ...: `HISTORY_REASON`) | added |
-| `history_blocked.code` | plugin-hostd, omx-clap | `qualification`, `hosting`, `probe` | `QUALIFICATION_HISTORY_BLOCKERS` (the words `blockers()` of `history-adjust.ts` writes that are no reason code: `refused`, `unknown`, `no-deciding-reason`; plugin-qualify names them) and the items of `reason.code` | added |
+| `reason.dimension`, `unmeasured.dimension`, `not_measured.dimension` | plugin-qualification | `qualification` | `QUALIFICATION_MEASUREMENT_DIMENSIONS` | exists; the move adds `memory`, `hostAdmission` and `memoryGrowth` (`not_measured.dimension` holds the last) |
+| `reason_param.name`, `adapter_param.name`, `adapter_cell_param.name` | plugin-qualification | `qualification` | `QUALIFICATION_REASON_PARAMS` (`rate`, `quantum`, `blocks`, ...; the adapter params' keys `notes`, `peak`, `quantum`, `rate`, `resp`, `step` are in it too) | added |
+| `reason_param.word`, `adapter_param.word`, `adapter_cell_param.word` | plugin-qualification | `qualification` | `QUALIFICATION_REASON_PARAM_WORDS` (`yes`, `perInstance`, `add`, `remove`: `step` names the mod-host command that did not answer, `add` or `remove`), `QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS` (the word of `unmeasuredReason`, why a memory figure was not measured) and `QUALIFICATION_MEMORY_LIMIT_MECHANISMS` (the word of `memoryLimitMechanism`, the bound a cost reason's cell ended at), and the probe's `PROBE_STEPS` and `PROBE_SIGNALS` (the words of a crash reason's `step` and `signal`, section 3.12) | added; `remove` added for plugin-qualification#169 (section 9, ruling 12); the unmeasured reasons added for plugin-qualify 0.21.3's `hosting.memory.unmeasured`; the memory limit mechanisms at user_version 5 (section 3.10, plugin-hostd#423); the probe steps and signals at user_version 7 (section 3.12) |
+| `tier.tier` | plugin-qualification | `qualification` | `QUALIFICATION_RECORD_TIERS` (`inProcess`, `isolated`: the keys of `tiers`) | added |
+| `cell.latency_unmeasured_reason`, `cell.mem_unmeasured_reason` | plugin-qualification | `qualification` | `QUALIFICATION_MEASUREMENT_UNMEASURED_REASONS` | exists; it holds every value of both columns today (`voices-unknown`, `probe-error`, `not-attempted`, ...). `QUALIFICATION_RESOURCE_UNMEASURED_REASONS` (`unmeasured-on-class`, `limit-exceeded`) is the resource budget's, and no record holds its words |
+| `cell.voices_basis`, `cost_entry.voices_basis`, `cell.mem_basis` | plugin-qualification | `qualification` | `QUALIFICATION_MEASUREMENT_VOICE_BASES` | exists |
+| `cell.mem_limit_mechanism`, `memory_run_cell.mem_limit_mechanism` | plugin-qualification | `qualification` | `QUALIFICATION_MEMORY_LIMIT_MECHANISMS` (`rlimit-data`) | added |
+| `cell.note_sweep_dialect` | plugin-qualification | `qualification` | `QUALIFICATION_NOTE_SWEEP_DIALECTS` (`midi`, `clap`) | added |
+| `run_step.step` | plugin-qualification | `qualification` | `QUALIFICATION_RUN_STEPS` (`scan`, `describe`, `probe`, `rt-safety`, `isolated`, `pool`) | added |
+| `run_step.result` | plugin-qualification, plugin-hostd-protocol | `qualification`, `probe` | `QUALIFICATION_STEP_RESULTS` (`ok`, `safe`, `unsafe`, `refused`, `not-asked`, ...), `PROBE_OUTCOMES` and `QUALIFICATION_MEMORY_BOUND_OUTCOMES` (a step ends `probe.oom` when plugin-qualify's own bound stops it) | added |
+| `run_step.code` | plugin-qualification | `qualification` | `QUALIFICATION_STEP_CODES` (`isolated.not-added`, `pool.not-watched`, ...) | added |
+| `rejudged_owe.code` | plugin-qualification | `qualification` | `QUALIFICATION_REJUDGE_OWES` | added |
+| `rejudged_owe.measurement` | plugin-qualification | `qualification` | `QUALIFICATION_REJUDGE_MEASUREMENTS` | added |
+| `history_verdict.host` | plugin-qualification | `qualification` | `QUALIFICATION_HOST_PROFILES` | exists |
+| `history_verdict.measured`, `.adjusted` | plugin-qualification | `qualification` | `QUALIFICATION_PIN_VERDICTS` (the `PIN_VERDICTS` of `pins-file.ts`: `in-process`, `isolated`, `refused`) | added |
+| `history_verdict.move` | plugin-qualification | `qualification` | `QUALIFICATION_HISTORY_MOVES` (`demote`, `promote`, `none`) | added |
+| `history_verdict.reason` | plugin-qualification | `qualification` | `QUALIFICATION_HISTORY_REASONS` (`history.crashed`, `history.steady`, `history.no-record`, ...: `HISTORY_REASON`) | added |
+| `history_blocked.code` | plugin-qualification, omx-clap, plugin-hostd-protocol | `qualification`, `hosting`, `probe` | `QUALIFICATION_HISTORY_BLOCKERS` (the words `blockers()` of `history-adjust.ts` writes that are no reason code: `refused`, `unknown`, `no-deciding-reason`; plugin-qualify names them) and the items of `reason.code` | added |
 
 An adapter code is written `<host>.<kind>` or `<host>.<kind>-<parameter>` and stored as written. Its check splits it:
 `<host>` is a word of `QUALIFICATION_ADAPTER_HOSTS`, `<kind>` a word of `QUALIFICATION_ADAPTER_CODE_KINDS`, and the
@@ -854,8 +857,8 @@ lists (section 9, ruling 1).
 
 `PRAGMA user_version = 7` for this schema (2, 3, 4, 5, 6 and 7 below; 4 is section 3.8, 5 section 3.10, 6 section 3.11, 7 section 3.12), set by the writer as the last statement of a build. The rule:
 
-- There is ONE version, `PQDB_SCHEMA_VERSION` (2). It is written in two places, the header line of
-  `schema/qualification.sql` (`user_version 2`), which the writer reads, and `pqdb.h`, which the reader compiles; a
+- There is ONE version, `PQDB_SCHEMA_VERSION` (7). It is written in two places, the header line of
+  `schema/qualification.sql` (`user_version 7`), which the writer reads, and `pqdb.h`, which the reader compiles; a
   test holds the two equal. Any change of the DDL after a release is +1.
 - Version 1 is every layer the dated packages wrote: a device's user layer is at 1. The DDL of v2026112401 then
   gained `cell_voice_point`, `record.adapter_content`, `.adapter_loaded`, `.adapter_refused`, `cost_entry.voices_basis`,
@@ -883,7 +886,7 @@ lists (section 9, ruling 1).
   the current version (1, 2, 3 and 4 through 5, then 5 to 6; owner, 2026-12-14: the steps of before are kept as they are,
   and only the step from 5 to 6 is added). All the steps of one migration run in its one transaction. The
   writer, on a put or a delete, and the reader, on open, find the user layer below the current version, copy it to
-  `<layer>.user_version-<from>` (SQLite's backup), and migrate it in ONE transaction with foreign keys off. The part
+  its backup, `<layer>.user_version-<from>`, and migrate it in ONE transaction with foreign keys off. The part
   every step shares is the runner's: it drops the layer's indexes and triggers, renames every table T to `v1_T` and
   adds to it each column of the current T it lacks (NULL in every row); the step then runs over the `v1_` tables (it
   fills what a new column says of the old rows and renames words); the current DDL runs; every row is copied, column
@@ -893,6 +896,14 @@ lists (section 9, ruling 1).
   (`migration-word-unknown` from the writer, `word-unknown` from the reader) and the layer is left as it was; so is a
   table of the old layer the current DDL has no place for. A store already at the current version is not touched, so
   a second open changes nothing.
+- **Several processes may meet an older layer at the same moment** (#52): after an update the daemon, the sync and every
+  command do. One of them migrates it; the others wait for its lock and find the layer done: the reader for 250 ms
+  (section 6), the writer for 5 s (section 6.1), and `qualification-db.busy` is the refusal after that. The backup is
+  copied (SQLite's backup) into a file of the process's own beside the layer, under one read transaction that reads the
+  version too, and takes the name `<layer>.user_version-<from>` when it is whole. So a copy cut short, by a full disk or
+  a stopped process, never stands under that name, and a process that comes second writes no backup: its copy would be
+  the migrated layer, in the place of the only copy of the older one. A layer this user may not write is refused
+  (`schema-other`, "it is not writable") before any copy of it is made.
 - **1 to 2 renames no word.** The words every word column's items held at version 1 (the domains of plugin-hostd,
   plugin-hostd-protocol, plugin-db and omx-clap-core at 2026-11-24, `qualification` 1.4.0, `machine` 1.1.0, `probe`
   1.0.0, `plugin-db` 1.0.0, the omx-clap package's codes 0.34.1) are all words of the same items at 2; 2 only adds
@@ -1408,7 +1419,7 @@ int  pqdb_verdicts(const pqdb *db, const pqdb_result *r, int (*each)(const char 
   - `qualification-db.hot-journal`: the user layer has a hot journal (its writer stopped inside a transaction). A
     read-only reader cannot roll it back (SQLite answers `SQLITE_READONLY_ROLLBACK`), so it refuses, names the file
     and the journal, and changes nothing; the next write by the writer rolls it back;
-  - `qualification-db.busy`: the user layer stayed locked by its writer past the busy timeout (250 ms);
+  - `qualification-db.busy`: the user layer stayed locked by another process past the busy timeout (250 ms);
   - the loader's own codes (`contract.dir.absent`, `contract.file.invalid`, `contract.package.too-old` and the rest),
     passed through when the domain cannot be opened.
 - **Word check at open.** `pqdb_open` opens each domain of `store_domain` through omx-contract's loader
@@ -1417,7 +1428,8 @@ int  pqdb_verdicts(const pqdb *db, const pqdb_result *r, int (*each)(const char 
   row and its columns are checked as the others (section 3.4: the hosting exception has ended).
 - **Concurrency.** The base is opened `file:<path>?mode=ro&immutable=1`: no lock, no journal, nothing written. A package
   upgrade renames a new file over it; an open handle keeps reading the old one until it is closed. The user layer is
-  opened `mode=ro` with `busy_timeout` 250 ms; it uses the rollback journal (`journal_mode` `DELETE`), not WAL, because a
+  opened `mode=ro` with `busy_timeout` 250 ms (a writer waits longer, section 6.1); it uses the rollback journal
+  (`journal_mode` `DELETE`), not WAL, because a
   WAL reader must be able to write the `-shm` file, and a reader of the system scope's layer does not own it. Its
   writer keeps each transaction to one record. A handle is used by one thread at a time; a program with several
   threads opens one handle each.
@@ -1464,7 +1476,7 @@ The owner ruled on 2026-11-28 that plugin-hostd reads every plugin's pin and ver
 the pin file plugin-qualify-sync wrote (`/var/lib/omx/qualified.pins`) goes (plugin-hostd's
 spec of that day, the pins from the store). The store already holds every fact the pin takes (section 3.7:
 the list, the layout, `unpinnable`; the verdicts, their reasons and the run's steps), so the schema does not change and
-nothing is migrated. The reader gains two functions:
+nothing is migrated. The reader gives it by these functions:
 
 - `pqdb_pin_of(db, result, host, history_class, &pin)`: the words of the record's pin under one host profile, `pin.verdict`
   (`in-process`, `isolated`, `refused`, or NULL) and `pin.pool` (`cores`, `off`, or NULL); 1 when the record gives no
@@ -1489,6 +1501,18 @@ nothing is migrated. The reader gains two functions:
   once; the reader reads its words at open, and an installed domain older than 0.1.2 refuses the open as
   `qualification-db.domain-too-old`. No source file of the reader holds a code (`test/test_no_copy.sh`), and a
   contract whose item declares one more code changes the rule (`contract-groupable-two`).
+- **A plugin isolated for real-time faults only** (owner ruling 2026-12-25, plugin-hostd#171: it may run in the worker of
+  its own chain, and no other chain joins that worker): `pqdb_own_chain_of(db, result, host, history_class)` says whether
+  a record is one. 1 when all of these hold: the pin's verdict is `isolated`; the host's verdict is measured and
+  `conditional`; every reason of rating `conditional` has a groupable code or one of
+  `QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES` (qualification domain 0.4.0), and at least one has one of the latter; no
+  reason has the rating `unknown` or `unsuitable`; and the latest history block of the class, when there is one, counts no
+  crash of the plugin (`summary_crashed`) and did not move the verdict. A block that moved nothing and counts no crash
+  leaves the answer: every adjusted record has one. 0 otherwise. The record's `isolated` step does not
+  change the answer: it says the plugin ran alone when it was asked. The item is optional: under a domain that does not
+  have it the answer is 0 for every record and nothing is refused (`contract-no-own-chain`); one that declares more codes
+  than the reader holds refuses the open (`contract-own-chain-17`). The pin's words do not change, so a consumer that does
+  not ask runs such a plugin alone, as before.
 - **The pool word `cores`** is a word of `QUALIFICATION_STEP_RESULTS` from qualification domain 0.1.2 (owner ruling
   2026-11-28): the writer stores a pool step that ended `cores`, and the reader gives its pin `pool=cores`
   (`test/test_pool_round_trip.sh`, whose control is a domain without the word, refused by the word).
@@ -1518,7 +1542,7 @@ store and a directory together (section 10).
 `--scope system`); without it, the user scope (section 2). The settings `qualification_dir` and `distributed_dir` are
 removed with no alias: the places are section 2's.
 
-**The writer.** The sync is the WRITER of its own records, and the only writer of the scope's user layer. It writes
+**The writer.** The sync is the WRITER of its own records. It writes
 through this repository's writer module (`tools/qualification_db.py`, the module that builds the base, section 5),
 installed with a command, `plugin-qualification-db-write` (section 7), which it runs the way it runs plugin-db's and
 the reader's commands:
@@ -1535,6 +1559,19 @@ the reader's commands:
 
 The record document is the interchange between the sync's judge and the writer; it is not a layer, nothing keeps it,
 and nothing reads it back from a file.
+
+**Several writers.** A scan, a quick check of one plugin, `judge` and a `put` somebody types can write one layer at the
+same time, and each one's record is kept (#50). A write into a layer that is there is one transaction, `BEGIN IMMEDIATE`.
+A layer that is not there is made in a temporary file beside its place, with the write in it, and is given its name by a
+hard link, which takes no name that is there: when another writer placed a layer first, the write goes into that one. A
+write never replaces a layer's file.
+
+A writer waits 5 s for the program that holds the layer, at whatever step it meets the lock (the open, the migration, the
+write), and is then refused by the reader's name for it, `qualification-db.busy` (#51). It waits longer than the reader
+because a measurement is lost with its write: what is waited for is another writer's one transaction. The other names a
+layer is refused by are `not-a-store`, `not-a-user-layer`, `schema-other`, `migration-word-unknown`,
+`qualification-db.unreadable` (the layer, or the backup of an older one) and `file-unwritable` (the directory, or the new
+file). The C and the Python writer give each state the same name, and both leave the layer as it was.
 
 **What each function reads and writes.** Names are those of plugin-qualify's `src` today (`qualify-sync.ts`,
 `qualify-rejudge.ts`, `distributed-records.ts`, `qualification-record.ts`):
@@ -1721,6 +1758,21 @@ makes it fail.
     (a sentence); a cell with one of the three audio-thread counts only is refused by the schema, and an adapter cell's
     `params.content` is refused as `word-unknown` (only the record's adapter pass carries content). Fails when a column
     or the table is dropped, or when the content is written as a word.
+27. **Two writers make the layer at the same time (#50).** Both find no layer, and the second places its own while the
+    first has its own still under a temporary name: both records are in the layer afterwards, for `put` and for
+    `put-no-figures`, in C and in Python, and on a file system without hard links. Fails when the new layer is renamed
+    over the one placed meanwhile.
+28. **A layer another program holds (#51).** `put`, `no-figures` and `delete`, each while another connection holds the
+    layer (`BEGIN IMMEDIATE`, `BEGIN EXCLUSIVE`), at today's version and at an older one: a lock that ends is waited for
+    and the write is in the layer; one that stays is refused as `qualification-db.busy` and no byte of the layer has
+    changed. The two writers wait equally long, and give a locked layer, a word nobody holds, a backup that cannot be
+    written, no database, another version and a base the same name each. Fails when a lock is called `not-a-store` or
+    `schema-other`, or when a writer gives up after the reader's 250 ms.
+29. **An older layer several processes meet (#52).** While one process migrates the layer, the others wait and answer; a
+    process that read the old version and copies when another has already migrated leaves that one's backup as it is, and
+    so does one whose copy comes first and whose migration comes second. A copy that a full disk cuts short leaves no
+    file under the backup's name, and the journal of a copy cut short by an earlier version is not played back into the
+    next one. Fails when the copy is written under the backup's own name, or without reading the version again.
 
 ### Change 3: the reader
 

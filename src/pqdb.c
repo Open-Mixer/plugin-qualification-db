@@ -30,12 +30,13 @@
 #define BASE_PATH "/usr/share/omx/qualification/qualification.sqlite"
 #define SYSTEM_PATH "/var/lib/omx/qualification/qualification.sqlite"
 #define USER_SUFFIX "/.local/share/omx/qualification/qualification.sqlite"
-#define BUSY_MS 250
+#define BUSY_MS 250     /* how long the reader waits for a writer's lock; the writer waits longer (pqdb_write.c) */
 
 /* the statuses: negative, named by pqdb_code(); a callback of pqdb_each returns a positive value of its own */
 enum { S_OK = 0, S_UNREADABLE = -1, S_NOT_A_STORE = -2, S_SCHEMA_MISMATCH = -3, S_SCHEMA_OTHER = -4,
        S_DOMAIN_TOO_OLD = -5, S_WORD_UNKNOWN = -6, S_HOT_JOURNAL = -7, S_BUSY = -8, S_CONTRACT = -9, S_LAYER = -10 };
 /* the exit of a function whose POST is S_OK or a refusal: never a positive status (checked) */
+#define RET_BOOL_POST(expr) do { int b_ = (expr); OMXC_POST(b_ == 0 || b_ == 1); return b_; } while (0)
 #define RET_POST_STATUS(expr) do { int st_ = (expr); OMXC_POST(st_ <= S_OK); return st_; } while (0)
 /* the exit of a walk: 0, a callback's own positive value, or a status of this reader (checked) */
 #define RET_POST_WALK(expr) do { int st_ = (expr); OMXC_POST(st_ >= S_LAYER); return st_; } while (0)
@@ -54,6 +55,9 @@ struct pqdb {
     stamp seen[4];                  /* base, base -wal, user, user -wal at the open */
     char groupable[16][96];         /* QUALIFICATION_GROUPABLE_CONDITIONAL_CODES of the installed qualification domain */
     int ngroupable;
+    char own_chain[16][96];         /* QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES, none under a domain older than the item */
+    int nown_chain;
+    char pin_verdict[3][32];        /* PIN_VERDICTS of the installed pin domain, by title: inProcess, isolated, refused */
     char verdict_rating[64], verdict_deciding[64], no_figures_reason[64];
     char msg[256];                  /* what the last refusal of pqdb_each said */
 };
@@ -95,15 +99,24 @@ static int status_of(sqlite3 *db)
     default: return S_UNREADABLE;
     }
 }
+/** What a statement that failed on the layer `path` is refused by: its writer's hot journal and another process's lock by
+ * their own names, anything else as unreadable, with `what` failed and SQLite's own words.
+ * PRE: db is the handle whose last call failed, path and what are given (checked); err NULL when nobody asks.
+ * POST: S_HOT_JOURNAL, S_BUSY or S_UNREADABLE, never S_OK (checked), and err filled when it is given. */
 static int fail_sql(pqdb_error *err, sqlite3 *db, const char *path, const char *what)
 {
-    int st = status_of(db);
+    int st;
+    OMXC_PRE(db && path && what);
+    st = status_of(db);
     if (st == S_HOT_JOURNAL)
-        return fail(err, st, "%s: the layer has a hot journal (%s-journal): its writer stopped inside a transaction; "
-                    "a read-only reader cannot roll it back, so nothing was changed", path, path);
-    if (st == S_BUSY)
-        return fail(err, st, "%s: locked by its writer for more than %d ms", path, BUSY_MS);
-    return fail(err, st, "%s: %s: %s", path, what, sqlite3_errmsg(db));
+        st = fail(err, st, "%s: the layer has a hot journal (%s-journal): its writer stopped inside a transaction; "
+                  "a read-only reader cannot roll it back, so nothing was changed", path, path);
+    else if (st == S_BUSY)
+        st = fail(err, st, "%s: locked by another process for longer than this one waits", path);
+    else
+        st = fail(err, st, "%s: %s: %s", path, what, sqlite3_errmsg(db));
+    OMXC_POST(st == S_HOT_JOURNAL || st == S_BUSY || st == S_UNREADABLE);
+    return st;
 }
 
 static int exists(const char *path, int *err_no)
@@ -296,17 +309,21 @@ static int all_digits(const char *s)
     return 1;
 }
 
-/* An adapter code is `<host>.<kind>` or `<host>.<kind>-<parameter>` (section 3.4): the host a word of the host
- * profiles, the kind a word of the adapter code kinds, the parameter what the kind takes. */
+/** An adapter code is `<host>.<kind>` or `<host>.<kind>-<parameter>` (section 3.4): the host a word of the host
+ * profiles, the kind a word of the adapter code kinds, the parameter what the kind's x-param states (W4): an integer,
+ * or a word of the words item it names; a kind with no x-param takes none.
+ * PRE: s and word are not NULL.
+ * POST: 1 when word is such a code, else 0. */
 static int adapter_code_ok(const item_set *s, const char *word)
 {
+    OMXC_PRE(s != NULL && word != NULL);
     const char *dot = strchr(word, '.');
     char host[96];
     if (!dot || (size_t)(dot - word) >= sizeof host || !has_item(s, "ADAPTER_CODE_KINDS"))
-        return 0;
+        RET_BOOL_POST(0);
     snprintf(host, sizeof host, "%.*s", (int)(dot - word), word);
     if (!in_items(s, host, "ADAPTER_HOSTS"))
-        return 0;
+        RET_BOOL_POST(0);
     for (int i = 0; i < s->n; i++) {
         size_t l = strlen(s->it[i].item);
         int count;
@@ -319,23 +336,22 @@ static int adapter_code_ok(const item_set *s, const char *word)
             size_t kl;
             if (omx_domain_word_at(s->it[i].d, s->it[i].item, k, &wi) != 0)
                 continue;
+            omx_domain_param_info pi;
             kl = strlen(wi.word);
-            if (strncmp(rest, wi.word, kl) != 0)
+            if (strncmp(rest, wi.word, kl) != 0 || omx_domain_word_param(s->it[i].d, s->it[i].item, wi.word, &pi) != 0)
                 continue;
+            /* what the kind takes is its x-param (W4, owner ruling 2026-12-21), never a list of kinds here */
             if (rest[kl] == 0)
-                return strcmp(wi.word, "resp") != 0 && strcmp(wi.word, "exit") != 0 && strcmp(wi.word, "signal") != 0;
+                RET_BOOL_POST(pi.kind == OMX_DOMAIN_PARAM_NONE);
             if (rest[kl] != '-')
                 continue;
-            if (strcmp(wi.word, "resp") == 0 || strcmp(wi.word, "exit") == 0) {
-                if (all_digits(rest + kl + 1))
-                    return 1;
-            } else if (strcmp(wi.word, "signal") == 0) {
-                if (in_items(s, rest + kl + 1, "PROBE_SIGNALS"))
-                    return 1;
-            }
+            if (pi.kind == OMX_DOMAIN_PARAM_INTEGER && all_digits(rest + kl + 1))
+                RET_BOOL_POST(1);
+            if (pi.kind == OMX_DOMAIN_PARAM_WORDS && in_items(s, rest + kl + 1, pi.item))
+                RET_BOOL_POST(1);
         }
     }
-    return 0;
+    RET_BOOL_POST(0);
 }
 
 static int ident_ok(const char *s)
@@ -430,14 +446,20 @@ static int check_words(sqlite3 *db, const char *path, const domains *ds, pqdb_er
 /* ---- the migration of a user layer (spec section 3.6) ---- */
 #define MAX_TABLES 64
 
+/** The statements `sql` of the migration of the layer `path`; `what` says in a refusal which step they are.
+ * PRE: db, sql, path and what are given (checked).
+ * POST: S_OK; or a refusal with err filled: S_BUSY when another process holds the layer, S_SCHEMA_OTHER for every other
+ *       failure; never a positive status (checked). */
 static int exec_sql(sqlite3 *db, const char *sql, const char *path, const char *what, pqdb_error *err)
 {
     char *msg = NULL;
-    if (sqlite3_exec(db, sql, NULL, NULL, &msg) == SQLITE_OK)
-        return S_OK;
-    int st = fail(err, S_SCHEMA_OTHER, "%s: %s: %s", path, what, msg ? msg : sqlite3_errmsg(db));
+    int st = S_OK;
+    OMXC_PRE(db && sql && path && what);
+    if (sqlite3_exec(db, sql, NULL, NULL, &msg) != SQLITE_OK)
+        st = status_of(db) == S_BUSY ? fail_sql(err, db, path, what)
+                                     : fail(err, S_SCHEMA_OTHER, "%s: %s: %s", path, what, msg ? msg : sqlite3_errmsg(db));
     sqlite3_free(msg);
-    return st;
+    RET_POST_STATUS(st);
 }
 /* an exec of sqlite3_mprintf's string, freed */
 static int exec_fmt(sqlite3 *db, const char *path, pqdb_error *err, const char *fmt, ...)
@@ -949,19 +971,79 @@ out:
     RET_POST_STATUS(st);
 }
 
-/** The user layer at `from`, taken to PQDB_SCHEMA_VERSION in place: a backup copy beside it (<layer>.user_version-<from>),
- * then migrate_db over the file.
- * PRE: none: a NULL path is refused (unreadable), and a `from` no chain of steps takes to PQDB_SCHEMA_VERSION is refused
- *      (schema-other), both before anything is written.
- * POST: S_OK, the backup beside the layer and the layer at PQDB_SCHEMA_VERSION; or a refusal and the layer as it was;
- *       never a positive status (checked). */
-static int migrate_user(const char *path, int from, const char *cdir, const pqdb_search *search, pqdb_error *err)
+/** The layer at `from` copied whole to `bak`: into a file of this call's own beside it, under one read transaction that
+ * reads the version too, and given the name `bak` when it is whole. So `bak` is never a part of a copy, and never a copy
+ * of the layer another process has migrated meanwhile (that process made the backup). A journal beside `bak` is the rest
+ * of a copy an earlier version was stopped in: SQLite would play it back into the new file, so it goes first.
+ * PRE: db is an open handle of the layer `path` with no transaction open; bak and same are given (checked).
+ * POST: S_OK, with *same 1 and `bak` the layer at `from`, or *same 0 (the layer is at another version now) and `bak` as it
+ *       was; or a refusal with err filled and `bak` as it was. No transaction is open (checked) and no temporary file left. */
+static int copy_layer(sqlite3 *db, const char *path, int from, const char *bak, int *same, pqdb_error *err)
+{
+    char tmp[4300], journal[4320];
+    sqlite3 *copy = NULL;
+    sqlite3_backup *b;
+    int st = S_OK, v = 0, got = 0, rc = SQLITE_ERROR, fd;
+    OMXC_PRE(db && path && bak && same && sqlite3_get_autocommit(db));
+    *same = 0;
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX.tmp", bak);
+    if ((fd = mkstemps(tmp, 4)) < 0)
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, strerror(errno)));
+    close(fd);
+    unlink(tmp);        /* SQLite makes the file, with the mode it gives every store */
+    if (sqlite3_open_v2(tmp, &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK) {
+        st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, copy ? sqlite3_errmsg(copy) : "out of memory");
+        goto out;
+    }
+    if (sqlite3_exec(db, "BEGIN", NULL, NULL, NULL) != SQLITE_OK || one_int(db, "PRAGMA user_version", &v, &got) != SQLITE_OK) {
+        st = fail_sql(err, db, path, "cannot read it");
+        goto out;
+    }
+    if (v != from)
+        goto out;
+    b = sqlite3_backup_init(copy, "main", db, "main");
+    if (b) {
+        rc = sqlite3_backup_step(b, -1);
+        sqlite3_backup_finish(b);
+    }
+    if (rc != SQLITE_DONE) {    /* the step's own answer: a lock it met is no error of the finish */
+        st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak,
+                  b ? sqlite3_errstr(rc) : sqlite3_errmsg(copy));
+        goto out;
+    }
+    sqlite3_close(copy);
+    copy = NULL;
+    snprintf(journal, sizeof journal, "%s-journal", bak);
+    if ((unlink(journal) != 0 && errno != ENOENT) || rename(tmp, bak) != 0) {
+        st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, strerror(errno));
+        goto out;
+    }
+    *same = 1;
+out:
+    if (!sqlite3_get_autocommit(db))
+        sqlite3_exec(db, "ROLLBACK", NULL, NULL, NULL);
+    sqlite3_close(copy);
+    snprintf(journal, sizeof journal, "%s-journal", tmp);
+    unlink(journal);
+    unlink(tmp);
+    OMXC_POST(sqlite3_get_autocommit(db));
+    RET_POST_STATUS(st);
+}
+
+/** The user layer at `from`, taken to PQDB_SCHEMA_VERSION in place: a backup copy beside it (<layer>.user_version-<from>,
+ * copy_layer), then migrate_db over the file. Another process may do the same at the same time: one of them migrates the
+ * layer, the others wait for it, `wait_ms` at each lock and no longer, and find it done.
+ * PRE: none of the caller's: a NULL path is refused (unreadable), and a `from` no chain of steps takes to
+ *      PQDB_SCHEMA_VERSION is refused (schema-other), both before anything is written. wait_ms is not negative (checked).
+ * POST: S_OK, the backup beside the layer and the layer at PQDB_SCHEMA_VERSION; or a refusal (S_BUSY when another process
+ *       kept the layer) and the layer as it was; never a positive status (checked). */
+static int migrate_user(const char *path, int from, const char *cdir, const pqdb_search *search, int wait_ms, pqdb_error *err)
 {
     char bak[4200];
-    sqlite3 *db = NULL, *copy = NULL;
-    sqlite3_backup *b;
+    sqlite3 *db = NULL;
     const char *step[MAX_STEPS];
-    int st, rc;
+    int st, same = 0;
+    OMXC_PRE(wait_ms >= 0);
     if (!path)
         RET_POST_STATUS(fail(err, S_UNREADABLE, "the migration was given no layer"));
     if (!steps_of(from, step))
@@ -969,31 +1051,19 @@ static int migrate_user(const char *path, int from, const char *cdir, const pqdb
                              path, from, PQDB_SCHEMA_VERSION, from));
     if (snprintf(bak, sizeof bak, "%s.user_version-%d", path, from) >= (int)sizeof bak)
         RET_POST_STATUS(fail(err, S_UNREADABLE, "%s: the path is too long", path));
-    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK) {
+    if (sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, NULL) != SQLITE_OK || sqlite3_db_readonly(db, "main") == 1) {
+        /* a file this process may not write is opened for reading, without a word: it is refused as one it cannot open */
         st = fail(err, S_SCHEMA_OTHER, "%s: user_version %d, and this reader cannot open it to migrate it to %d: %s "
-                  "(its writer migrates it)", path, from, PQDB_SCHEMA_VERSION, db ? sqlite3_errmsg(db) : "out of memory");
+                  "(its writer migrates it)", path, from, PQDB_SCHEMA_VERSION,
+                  !db ? "out of memory" : sqlite3_errcode(db) == SQLITE_OK ? "it is not writable" : sqlite3_errmsg(db));
         sqlite3_close(db);
         RET_POST_STATUS(st);
     }
     sqlite3_extended_result_codes(db, 1);
-    sqlite3_busy_timeout(db, BUSY_MS);
-    if (sqlite3_open_v2(bak, &copy, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK ||
-        !(b = sqlite3_backup_init(copy, "main", db, "main"))) {
-        st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, sqlite3_errmsg(copy));
-        sqlite3_close(copy);
-        sqlite3_close(db);
-        RET_POST_STATUS(st);
-    }
-    rc = sqlite3_backup_step(b, -1);
-    sqlite3_backup_finish(b);
-    if (rc != SQLITE_DONE) {
-        st = fail(err, S_UNREADABLE, "%s: cannot write the backup %s: %s", path, bak, sqlite3_errmsg(copy));
-        sqlite3_close(copy);
-        sqlite3_close(db);
-        RET_POST_STATUS(st);
-    }
-    sqlite3_close(copy);
-    st = migrate_db(db, path, from, 1, cdir, search, err);
+    sqlite3_busy_timeout(db, wait_ms);
+    st = copy_layer(db, path, from, bak, &same, err);
+    if (st == S_OK && same)
+        st = migrate_db(db, path, from, 1, cdir, search, err);
     sqlite3_close(db);
     RET_POST_STATUS(st);
 }
@@ -1003,9 +1073,10 @@ const char *pqdbi_ddl(void)
     return PQDB_DDL;
 }
 
-int pqdbi_migrate_user(const char *path, int from, const char *contract_dir, pqdb_error *err)
+int pqdbi_migrate_user(const char *path, int from, const char *contract_dir, int wait_ms, pqdb_error *err)
 {
-    return migrate_user(path, from, contract_dir, NULL, err);
+    OMXC_PRE(wait_ms >= 0);
+    RET_POST_STATUS(migrate_user(path, from, contract_dir, NULL, wait_ms, err));
 }
 
 int pqdbi_scope_layer(pqdb_scope scope, char *out, size_t n)
@@ -1095,16 +1166,43 @@ int pqdb_changed(const pqdb *db)
     return 0;
 }
 
-/* the groupable codes (section 6.0): the qualification domain declares them, once, and the reader reads them at open */
+/** The words of one item of an open domain, into a table of 16.
+ * PRE: d, item and codes are given (checked).
+ * POST: the number of words written to codes, 0 to 16; with codes as it was, -1 when the domain has no such item and -2
+ *       when it has more words than codes holds (checked). */
+static int read_codes(omx_domain *d, const char *item, char codes[16][96])
+{
+    int count, n = 0;
+    OMXC_PRE(d && item && codes);
+    count = omx_domain_word_count(d, item);
+    if (count < 0 || count > 16)
+        return count < 0 ? -1 : -2;
+    for (int k = 0; k < count; k++) {
+        omx_domain_word_info wi;
+        if (omx_domain_word_at(d, item, k, &wi) == 0)
+            snprintf(codes[n++], sizeof codes[0], "%s", wi.word);
+    }
+    OMXC_POST(n >= 0 && n <= count);
+    return n;
+}
+
+/* the codes of the pin's rule (section 6.0): the qualification domain declares them, once, and the reader reads them at open */
 #define GROUPABLE_ITEM "QUALIFICATION_GROUPABLE_CONDITIONAL_CODES"
 #define GROUPABLE_SINCE "0.1.2"
-static int read_groupable(pqdb *db, const char *cdir, pqdb_error *err)
+#define OWN_CHAIN_ITEM "QUALIFICATION_OWN_CHAIN_CONDITIONAL_CODES"
+/** The conditional codes the rule of the pin reads, from the installed qualification domain: the groupable ones, which it
+ * must declare, and those of a plugin that may share the worker of its own chain, an item an older domain does not have:
+ * then there is no such code, and every isolated plugin runs alone.
+ * PRE: db is a handle being opened (checked); cdir a contract directory or NULL for the installed one; err or NULL.
+ * POST: S_OK with both tables filled (checked), else a refusal with err said. */
+static int read_reason_codes(pqdb *db, const char *cdir, pqdb_error *err)
 {
     omx_domain *d;
     omx_domain_error e;
+    int groupable, own_chain;
     int lrc = cdir ? omx_domain_open_at(cdir, "qualification", GROUPABLE_SINCE, &d, &e)
                    : omx_domain_open("qualification", GROUPABLE_SINCE, &d, &e);
-    int count;
+    OMXC_PRE(db);
     if (lrc != 0) {
         if (lrc == OMX_CONTRACT_CODE_PACKAGE_TOO_OLD)
             return fail(err, S_DOMAIN_TOO_OLD, "the qualification domain is older than %s, which declares " GROUPABLE_ITEM ": %s",
@@ -1115,36 +1213,83 @@ static int read_groupable(pqdb *db, const char *cdir, pqdb_error *err)
         }
         return S_CONTRACT;
     }
-    count = omx_domain_word_count(d, GROUPABLE_ITEM);
-    if (count < 0 || count > (int)(sizeof db->groupable / sizeof db->groupable[0])) {
-        omx_domain_close(d);
-        return fail(err, S_DOMAIN_TOO_OLD, "the qualification domain holds no item " GROUPABLE_ITEM " the reader can hold");
+    groupable = read_codes(d, GROUPABLE_ITEM, db->groupable);
+    own_chain = read_codes(d, OWN_CHAIN_ITEM, db->own_chain);
+    omx_domain_close(d);
+    if (groupable < 0 || own_chain < -1)
+        return fail(err, S_DOMAIN_TOO_OLD, "the qualification domain holds no item %s the reader can hold",
+                    groupable < 0 ? GROUPABLE_ITEM : OWN_CHAIN_ITEM);
+    db->ngroupable = groupable;
+    db->nown_chain = own_chain < 0 ? 0 : own_chain;
+    OMXC_POST(db->ngroupable >= 0 && db->nown_chain >= 0);
+    return S_OK;
+}
+
+/* the pin verdicts (spec section 3.7): plugin-hostd-protocol's pin domain declares them, once, as PIN_VERDICTS, and the reader
+ * reads them at open by title (W5: no copy here, nor in the qualification domain) */
+#define PIN_ITEM "PIN_VERDICTS"
+enum { PIN_IN_PROCESS, PIN_ISOLATED, PIN_REFUSED };
+static const char *const PIN_TITLES[] = { "inProcess", "isolated", "refused" };
+
+/** Read PIN_VERDICTS of the pin domain into db->pin_verdict, by title.
+ * PRE: db is the reader being opened; cdir NULL means the installed contract directory (checked).
+ * POST: S_OK with every db->pin_verdict[i] the word titled PIN_TITLES[i]; otherwise S_CONTRACT (the loader's refusal) or
+ *       S_DOMAIN_TOO_OLD (no such item or title), err naming it, and db->pin_verdict left empty (checked). */
+static int read_pin_verdicts(pqdb *db, const char *cdir, pqdb_error *err)
+{
+    omx_domain *d;
+    omx_domain_error e;
+    int lrc, count;
+    OMXC_PRE(db);
+    lrc = cdir ? omx_domain_open_at(cdir, "pin", NULL, &d, &e) : omx_domain_open("pin", NULL, &d, &e);
+    if (lrc != 0) {
+        if (err) {
+            err->code = e.code;
+            snprintf(err->message, sizeof err->message, "the pin domain: %s", e.message);
+        }
+        return S_CONTRACT;
     }
-    for (int k = 0; k < count; k++) {
-        omx_domain_word_info wi;
-        if (omx_domain_word_at(d, GROUPABLE_ITEM, k, &wi) == 0)
-            snprintf(db->groupable[db->ngroupable++], sizeof db->groupable[0], "%s", wi.word);
+    count = omx_domain_word_count(d, PIN_ITEM);
+    for (int t = 0; t < 3; t++) {
+        db->pin_verdict[t][0] = 0;
+        for (int k = 0; k < count; k++) {
+            omx_domain_word_info wi;
+            if (omx_domain_word_at(d, PIN_ITEM, k, &wi) == 0 && strcmp(wi.title, PIN_TITLES[t]) == 0)
+                snprintf(db->pin_verdict[t], sizeof db->pin_verdict[t], "%s", wi.word);
+        }
     }
     omx_domain_close(d);
+    for (int t = 0; t < 3; t++)
+        if (!db->pin_verdict[t][0]) {
+            memset(db->pin_verdict, 0, sizeof db->pin_verdict);
+            return fail(err, S_DOMAIN_TOO_OLD, "the pin domain holds no word titled %s in " PIN_ITEM, PIN_TITLES[t]);
+        }
+    OMXC_POST(db->pin_verdict[PIN_IN_PROCESS][0] && db->pin_verdict[PIN_ISOLATED][0] && db->pin_verdict[PIN_REFUSED][0]);
     return S_OK;
 }
 
 /* ---- open ---- */
+/** The one open behind the four public ones: the layers' files, their schema, their words and the domains' lists.
+ * PRE: base and out are given (checked); user NULL for no user layer, cdir NULL for the installed contract directory,
+ *      search NULL for the declared search paths.
+ * POST: S_OK with *out a handle whose groupable codes and pin words are read, or a refusal with *out NULL and err told
+ *       (checked on both exits). */
 static int open_internal(const char *base, const char *user, const char *cdir, const pqdb_search *search, pqdb **out,
                          pqdb_error *err)
 {
     pqdb *db;
     int vb = 0, vu = 0, st, e, have_base;
     domains ds;
+    OMXC_PRE(base && out);
     *out = NULL;
     /* only ENOENT is an absent base, an empty layer; any other reason the file cannot be reached (ENOTDIR, EACCES, ...)
      * leaves it refused by name below */
     have_base = exists(base, &e);
     if (!have_base && e != ENOENT)
-        return fail(err, S_UNREADABLE, "%s: the base database cannot be read: %s", base, strerror(e));
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "%s: the base database cannot be read: %s", base, strerror(e)));
     db = calloc(1, sizeof *db);
     if (!db)
-        return fail(err, S_UNREADABLE, "out of memory");
+        RET_POST_STATUS(fail(err, S_UNREADABLE, "out of memory"));
     /* the files as they are before any is opened: a change from here on is a change pqdb_changed answers */
     db->base_path = strdup(base);
     db->user_path = user ? strdup(user) : NULL;
@@ -1170,7 +1315,7 @@ static int open_internal(const char *base, const char *user, const char *cdir, c
             if (vu > 0 && vu < PQDB_SCHEMA_VERSION) {   /* an older user layer is migrated, then opened again */
                 sqlite3_close(db->user);
                 db->user = NULL;
-                if ((st = migrate_user(user, vu, cdir, search, err)) != S_OK ||
+                if ((st = migrate_user(user, vu, cdir, search, BUSY_MS, err)) != S_OK ||
                     (st = open_layer(user, 1, &db->user, &vu, err)) != S_OK)
                     goto bad;
                 stamps_of(db, db->seen);   /* the migration is this open's own write, not a change */
@@ -1208,12 +1353,14 @@ static int open_internal(const char *base, const char *user, const char *cdir, c
         if (st != S_OK)
             goto bad;
     }
-    if ((st = read_groupable(db, cdir, err)) != S_OK)
+    if ((st = read_reason_codes(db, cdir, err)) != S_OK || (st = read_pin_verdicts(db, cdir, err)) != S_OK)
         goto bad;
     *out = db;
+    OMXC_POST(*out && db->pin_verdict[PIN_IN_PROCESS][0]);
     return S_OK;
 bad:
     pqdb_close(db);
+    OMXC_POST(st < S_OK && !*out);
     return st;
 }
 
@@ -1264,20 +1411,24 @@ void pqdb_close(pqdb *db)
 /* ---- results ---- */
 /* A layer answers for a cell with the record that claims it (section 4): a cell of a record without the claim is no
    result. In the base, when a set of the reference tier and a set of another tier both hold a key at a cell, the
-   reference tier's record holds the claim; the join below reads it through claim's primary key. */
+   reference tier's record holds the claim; the join below reads it through claim's primary key.
+   CROSS JOIN fixes the order (sqlite.org/lang_select.html), at every step: the plugin, its claims, their record and cell.
+   A filter that may be absent (?3 IS NULL OR ...) is no index term, and left one free step SQLite 3.46 begins with every
+   claim or cell of the layer: a host that asks for one plugin then pays for all of them, at every plugin it adds. */
 static const char *const SELECT =
     "SELECT p.sha256, p.format, p.uri, r.offer, r.host_class, s.name, "
     "r.pkg_format, r.pkg_name, r.pkg_version, r.pkg_release, r.pkg_distro, r.pkg_arch, "
     "c.rate, c.quantum, c.outcome, c.cost_median, c.cost_percentile_p, c.cost_percentile_value, "
     "c.latency_measured_frames, c.latency_declared_frames, c.mem_first_instance_kb, c.mem_per_instance_kb, "
     "r.binary_path, r.layout_scheme, r.layout_sha256, r.tested_version, r.unpinnable, r.depth, r.under_load "
-    "FROM cell c JOIN record r ON r.record_id = c.record_id JOIN plugin p ON p.plugin_id = r.plugin_id "
-    "JOIN claim cl ON cl.plugin_id = r.plugin_id AND cl.offer = r.offer AND cl.host_class = r.host_class "
-    "AND cl.rate = c.rate AND cl.quantum = c.quantum AND cl.record_id = r.record_id "
+    "FROM plugin p CROSS JOIN claim cl ON cl.plugin_id = p.plugin_id "
+    "CROSS JOIN record r ON r.record_id = cl.record_id AND r.plugin_id = cl.plugin_id AND r.offer = cl.offer "
+    "AND r.host_class = cl.host_class "
+    "CROSS JOIN cell c ON c.record_id = cl.record_id AND c.rate = cl.rate AND c.quantum = cl.quantum "
     "LEFT JOIN record_set s ON s.set_id = r.set_id "
     "WHERE (?1 IS NULL OR p.sha256 = ?1) AND (?2 IS NULL OR p.format = ?2) AND (?3 IS NULL OR p.uri = ?3) "
-    "AND (?4 IS NULL OR r.offer = ?4) AND (?5 IS NULL OR r.host_class = ?5) AND (?6 < 0 OR c.rate = ?6) "
-    "AND (?7 < 0 OR c.quantum = ?7) AND (?8 IS NULL OR r.pkg_format = ?8) AND (?9 IS NULL OR r.pkg_name = ?9) "
+    "AND (?4 IS NULL OR cl.offer = ?4) AND (?5 IS NULL OR cl.host_class = ?5) AND (?6 < 0 OR cl.rate = ?6) "
+    "AND (?7 < 0 OR cl.quantum = ?7) AND (?8 IS NULL OR r.pkg_format = ?8) AND (?9 IS NULL OR r.pkg_name = ?9) "
     "AND (?10 IS NULL OR r.pkg_version = ?10) AND (?11 IS NULL OR r.pkg_release = ?11) "
     "AND (?12 IS NULL OR r.pkg_distro = ?12) AND (?13 IS NULL OR r.pkg_arch = ?13) "
     "AND (?14 IS NULL OR r.binary_path = ?14) "
@@ -1516,13 +1667,16 @@ int pqdb_verdict_of(const pqdb *db, const pqdb_result *r, const char *host, pqdb
 }
 
 /* ---- the pin (section 3.7) ---- */
-/* the conditional reasons that leave a plugin groupable: the words of the domain's item, read at open */
-static int groupable(const pqdb *db, const char *code)
+/** Whether a code is one of the first n of a table the open read from the domain.
+ * PRE: codes and code are given (checked).
+ * POST: 1 or 0 (checked). */
+static int one_of(const char codes[16][96], int n, const char *code)
 {
-    for (int i = 0; i < db->ngroupable; i++)
-        if (strcmp(db->groupable[i], code) == 0)
-            return 1;
-    return 0;
+    int found = 0;
+    OMXC_PRE(codes && code);
+    for (int i = 0; i < n && !found; i++)
+        found = strcmp(codes[i], code) == 0;
+    RET_BOOL_POST(found);
 }
 
 /* the record a result is a cell of, by its claim; 0 for none */
@@ -1551,13 +1705,26 @@ static long long record_of(sqlite3 *h, const pqdb_result *r, int *status)
     return rid;
 }
 
-/* the word the host's verdict gives, before the steps: NULL for none */
+/** Whether a word is none or one of the pin domain's three.
+ * PRE: db is an open handle.
+ * POST: 1 or 0 (checked). */
+static int pin_word_or_none(const pqdb *db, const char *word)
+{
+    OMXC_PRE(db);
+    RET_BOOL_POST(!word || word == db->pin_verdict[PIN_IN_PROCESS] || word == db->pin_verdict[PIN_ISOLATED] ||
+                  word == db->pin_verdict[PIN_REFUSED]);
+}
+
+/** The word the host's verdict gives, before the steps.
+ * PRE: db, h, host and status are given (checked); rid is a record of h.
+ * POST: one of the pin domain's words, or NULL for no opinion; *status S_OK, or the refusal, with NULL (checked). */
 static const char *verdict_word(const pqdb *db, sqlite3 *h, long long rid, const char *host, int *status)
 {
     sqlite3_stmt *st;
     const char *word = NULL;
     int rc, ord, measured, conditional = 0, all_groupable = 1;
     char rating[32];
+    OMXC_PRE(db && h && host && status);
     *status = 0;
     if (sqlite3_prepare_v2(h, "SELECT ord, measured, rating FROM verdict WHERE record_id = ?1 AND host = ?2", -1, &st, NULL)
         != SQLITE_OK) {
@@ -1580,9 +1747,9 @@ static const char *verdict_word(const pqdb *db, sqlite3 *h, long long rid, const
     if (!measured)
         return NULL;
     if (strcmp(rating, "suitable") == 0)
-        return "in-process";
+        return db->pin_verdict[PIN_IN_PROCESS];
     if (strcmp(rating, "unsuitable") == 0)
-        return "refused";
+        return db->pin_verdict[PIN_REFUSED];
     if (strcmp(rating, "conditional") != 0)
         return NULL;                                   /* unknown: no opinion */
     if (sqlite3_prepare_v2(h, "SELECT code FROM reason WHERE record_id = ?1 AND verdict_ord = ?2 AND rating = 'conditional'",
@@ -1594,29 +1761,37 @@ static const char *verdict_word(const pqdb *db, sqlite3 *h, long long rid, const
     sqlite3_bind_int(st, 2, ord);
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
         conditional++;
-        if (!groupable(db, (const char *)sqlite3_column_text(st, 0)))
+        if (!one_of(db->groupable, db->ngroupable, (const char *)sqlite3_column_text(st, 0)))
             all_groupable = 0;
     }
     if (rc != SQLITE_DONE)
         *status = status_of(h);
     sqlite3_finalize(st);
-    word = conditional > 0 && all_groupable ? "in-process" : "isolated";
-    return *status ? NULL : word;
+    word = conditional > 0 && all_groupable ? db->pin_verdict[PIN_IN_PROCESS] : db->pin_verdict[PIN_ISOLATED];
+    word = *status ? NULL : word;
+    OMXC_POST(*status <= S_OK && pin_word_or_none(db, word));
+    return word;
 }
 
-/* the verdict the history adjustment of the record gives the host (record_history, history_verdict): the latest block of
-   the class (any class for NULL) that holds a verdict of the host. 1 and *word set (NULL for an adjusted null) when there
-   is one, 0 when there is none, a refusal status otherwise */
-static int adjusted_word(sqlite3 *h, long long rid, const char *host, const char *klass, const char **word)
+/** The verdict the history adjustment of the record gives the host (record_history, history_verdict): the latest block of
+ * the class (any class for NULL) that holds a verdict of the host. *against: whether that block holds something against
+ * the plugin, a crash it counts (summary_crashed) or a verdict it moved.
+ * PRE: db, h, host, word and against are given (checked); rid is a record of h.
+ * POST: 1 with *word a pin word (NULL for an adjusted null) when there is one, 0 with *word NULL and *against 0 when there
+ *       is none, a refusal status otherwise (checked). */
+static int adjusted_word(const pqdb *db, sqlite3 *h, long long rid, const char *host, const char *klass, const char **word,
+                         int *against)
 {
     sqlite3_stmt *st;
     int rc, found = 0;
-    static const char *const WORDS[] = { "in-process", "isolated", "refused" };
+    OMXC_PRE(db && h && host && word && against);
     *word = NULL;
-    if (sqlite3_prepare_v2(h, "SELECT hv.adjusted FROM history_verdict hv JOIN record_history rh ON rh.record_id = hv.record_id "
-                           "AND rh.ord = hv.history_ord WHERE hv.record_id = ?1 AND hv.host = ?2 AND (?3 IS NULL OR rh.host_class = ?3) "
+    *against = 0;
+    if (sqlite3_prepare_v2(h, "SELECT hv.adjusted, rh.summary_crashed IS 1 OR hv.measured IS NOT hv.adjusted "
+                           "FROM history_verdict hv JOIN record_history rh ON rh.record_id = hv.record_id AND rh.ord = hv.history_ord "
+                           "WHERE hv.record_id = ?1 AND hv.host = ?2 AND (?3 IS NULL OR rh.host_class = ?3) "
                            "ORDER BY hv.history_ord DESC LIMIT 1", -1, &st, NULL) != SQLITE_OK)
-        return status_of(h);
+        RET_POST_STATUS(status_of(h));
     sqlite3_bind_int64(st, 1, rid);
     sqlite3_bind_text(st, 2, host, -1, SQLITE_STATIC);
     if (klass)
@@ -1626,24 +1801,32 @@ static int adjusted_word(sqlite3 *h, long long rid, const char *host, const char
     rc = sqlite3_step(st);
     if (rc == SQLITE_ROW) {
         found = 1;
+        *against = sqlite3_column_int(st, 1);
         if (sqlite3_column_type(st, 0) != SQLITE_NULL)
             for (int i = 0; i < 3; i++)
-                if (strcmp((const char *)sqlite3_column_text(st, 0), WORDS[i]) == 0)
-                    *word = WORDS[i];
+                if (strcmp((const char *)sqlite3_column_text(st, 0), db->pin_verdict[i]) == 0)
+                    *word = db->pin_verdict[i];
     } else if (rc != SQLITE_DONE) {
         found = status_of(h);
     }
     sqlite3_finalize(st);
+    OMXC_POST(found <= 1 && pin_word_or_none(db, *word) && (found == 1 || (!*word && !*against)));
     return found;
 }
 
+/** The pin of a record for a host: its verdict, the run's steps over it, the history adjustment over both (pqdb.h).
+ * PRE: db, r, r->layer, host and out are given (checked); history_class NULL for any class.
+ * POST: 0 with out->verdict a pin word or NULL and out->pool "cores", "off" or NULL (NULL under refused); 1 for a record
+ *       that has no pin; else a refusal status. out holds two NULLs on every return but 0 (checked). */
 int pqdb_pin_of(const pqdb *db, const pqdb_result *r, const char *host, const char *history_class, pqdb_pin *out)
 {
-    sqlite3 *h = strcmp(r->layer, "user") == 0 ? db->user : db->base;
+    sqlite3 *h;
     sqlite3_stmt *st;
     long long rid;
     int status, rc, isolated_seen = 0, pool_seen = 0;
     const char *verdict, *pool = NULL;
+    OMXC_PRE(db && r && r->layer && host && out);
+    h = strcmp(r->layer, "user") == 0 ? db->user : db->base;
     out->verdict = out->pool = NULL;
     if (!h)
         return 1;
@@ -1651,15 +1834,15 @@ int pqdb_pin_of(const pqdb *db, const pqdb_result *r, const char *host, const ch
         return 1;
     rid = record_of(h, r, &status);
     if (status)
-        return status;
+        RET_POST_STATUS(status);
     if (!rid)
         return 1;
     verdict = verdict_word(db, h, rid, host, &status);
     if (status)
-        return status;
+        RET_POST_STATUS(status);
     /* the steps, in the run's order; of a step named twice the first is the one plugin-qualify reads (steps.find) */
     if (sqlite3_prepare_v2(h, "SELECT step, result FROM run_step WHERE record_id = ?1 ORDER BY ord", -1, &st, NULL) != SQLITE_OK)
-        return status_of(h);
+        RET_POST_STATUS(status_of(h));
     sqlite3_bind_int64(st, 1, rid);
     while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
         const char *step = (const char *)sqlite3_column_text(st, 0), *result = (const char *)sqlite3_column_text(st, 1);
@@ -1668,9 +1851,9 @@ int pqdb_pin_of(const pqdb *db, const pqdb_result *r, const char *host, const ch
             /* refused stands whatever the verdict gave; isolated says the plugin ran alone, not that it must, so it
              * never stands over the verdict's in-process (spec section 3.7, #131) */
             if (strcmp(result, "refused") == 0)
-                verdict = "refused";
+                verdict = db->pin_verdict[PIN_REFUSED];
             else if (strcmp(result, "isolated") == 0)
-                verdict = verdict && strcmp(verdict, "in-process") == 0 ? verdict : "isolated";
+                verdict = verdict && strcmp(verdict, db->pin_verdict[PIN_IN_PROCESS]) == 0 ? verdict : db->pin_verdict[PIN_ISOLATED];
             else
                 verdict = NULL;
         } else if (strcmp(step, "pool") == 0 && !pool_seen) {
@@ -1680,21 +1863,78 @@ int pqdb_pin_of(const pqdb *db, const pqdb_result *r, const char *host, const ch
     }
     if (rc != SQLITE_DONE) {
         sqlite3_finalize(st);
-        return status_of(h);
+        RET_POST_STATUS(status_of(h));
     }
     sqlite3_finalize(st);
     /* the history adjustment, as the store records it, stands over the measured word */
     {
         const char *adjusted;
-        int got = adjusted_word(h, rid, host, history_class, &adjusted);
+        int against, got = adjusted_word(db, h, rid, host, history_class, &adjusted, &against);
         if (got < 0)
-            return got;
+            RET_POST_STATUS(got);
         if (got == 1)
             verdict = adjusted;
     }
     out->verdict = verdict;
-    out->pool = verdict && strcmp(verdict, "refused") == 0 ? NULL : pool;
+    out->pool = verdict && strcmp(verdict, db->pin_verdict[PIN_REFUSED]) == 0 ? NULL : pool;
+    OMXC_POST(pin_word_or_none(db, out->verdict) && (!out->pool || strcmp(out->pool, "cores") == 0 || strcmp(out->pool, "off") == 0));
     return 0;
+}
+
+/** Whether a host's verdict of a record is conditional for real-time faults only: at least one conditional reason has one
+ * of the domain's own-chain codes, and every other is a groupable one, with no reason that says it failed or could not say.
+ * PRE: db, h and host are given (checked); rid is a record of h.
+ * POST: 1 or 0; a refusal status otherwise (checked). */
+static int real_time_faults_only(const pqdb *db, sqlite3 *h, long long rid, const char *host)
+{
+    sqlite3_stmt *st;
+    int rc, faults = 0, others = 0;
+    OMXC_PRE(db && h && host);
+    if (sqlite3_prepare_v2(h, "SELECT r.rating, r.code FROM verdict v JOIN reason r ON r.record_id = v.record_id AND "
+                           "r.verdict_ord = v.ord WHERE v.record_id = ?1 AND v.host = ?2 AND v.measured AND "
+                           "v.rating = 'conditional' AND r.rating <> 'suitable'", -1, &st, NULL) != SQLITE_OK)
+        RET_POST_STATUS(status_of(h));
+    sqlite3_bind_int64(st, 1, rid);
+    sqlite3_bind_text(st, 2, host, -1, SQLITE_STATIC);
+    while ((rc = sqlite3_step(st)) == SQLITE_ROW) {
+        const char *rating = (const char *)sqlite3_column_text(st, 0), *code = (const char *)sqlite3_column_text(st, 1);
+        if (strcmp(rating, "conditional") != 0)
+            others++;
+        else if (one_of(db->own_chain, db->nown_chain, code))
+            faults++;
+        else if (!one_of(db->groupable, db->ngroupable, code))
+            others++;
+    }
+    rc = rc != SQLITE_DONE ? status_of(h) : faults > 0 && others == 0;
+    sqlite3_finalize(st);
+    OMXC_POST(rc <= 1);
+    return rc;
+}
+
+/** Whether a record's pin is isolated for real-time faults only, so that the plugin may run in the worker of its own chain
+ * (pqdb.h). A refused step leaves no isolated word (pqdb_pin_of). The history takes the answer away when it holds something
+ * against the plugin; a block that moved nothing and counts no crash leaves it.
+ * PRE: db, r, r->layer and host are given (checked); history_class NULL for any class.
+ * POST: 1 or 0; a refusal status otherwise (checked). */
+int pqdb_own_chain_of(const pqdb *db, const pqdb_result *r, const char *host, const char *history_class)
+{
+    sqlite3 *h;
+    pqdb_pin pin;
+    const char *adjusted;
+    long long rid;
+    int status, against = 0;
+    OMXC_PRE(db && r && r->layer && host);
+    status = pqdb_pin_of(db, r, host, history_class, &pin);
+    if (status != 0 || !pin.verdict || strcmp(pin.verdict, db->pin_verdict[PIN_ISOLATED]) != 0)
+        RET_POST_STATUS(status < 0 ? status : 0);
+    h = strcmp(r->layer, "user") == 0 ? db->user : db->base;
+    rid = record_of(h, r, &status);
+    if (status == 0 && rid)
+        status = adjusted_word(db, h, rid, host, history_class, &adjusted, &against);
+    if (status >= 0)
+        status = rid && !against ? real_time_faults_only(db, h, rid, host) : 0;
+    OMXC_POST(status <= 1);
+    return status;
 }
 
 /* ---- a quick check that ran with no figures (section 6.0) ---- */

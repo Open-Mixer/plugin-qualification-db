@@ -28,7 +28,8 @@ sync chooses the set. A set is per machine class, per sample rate and per quantu
 
 The package carries no relation to the names the sets were published under before, one package per set, and none to
 another package of this source: no Provides, Replaces, Breaks, Conflicts or Obsoletes. Those names are pruned from the
-channel. `check` refuses a relation in debian/control or the spec.
+channel. `check` refuses a relation in debian/control or the spec, but for the two declared here: the records package's
+upgrade path, and the callers the writer package refuses (it asks for the second one too).
 """
 import json
 import os
@@ -70,6 +71,31 @@ def upgrade_path(forms, field, value):
     older = m.group(1) if m and m.group(1) not in DEB_PACKAGES + RPM_PACKAGES else None
     assert older is None or older not in DEB_PACKAGES + RPM_PACKAGES, "the upgrade path names an older package, never one of this source"
     return older
+# the callers the writer package refuses: since 0.2.0 the writer's put requires --depth and --under-load, and
+# plugin-qualification (plugin-qualify before the naming standard) passes them only from 0.26.2 on. An older one installed
+# beside this writer measures a whole scan, is refused at every put (exit 2) and stores nothing, so the two never install
+# together. WRITER_WORDS are the words each verb requires and WRITER_CALLER_SINCE the oldest caller that sends them all: a
+# new required word moves both (tools/test_sets.py compares the words with the program). The bound moves to
+# plugin-qualification-db when that package takes the writer's place
+WRITER = "plugin-qualification-db-write"
+WRITER_CALLERS = ("plugin-qualify", "plugin-qualification")
+WRITER_CALLER_SINCE = "0.26.2"
+WRITER_WORDS = {"put": ["--scope", "--offer", "--host-class", "--depth", "--under-load"],
+                "delete": ["--scope", "--offer", "--host-class", "--sha256", "--format", "--uri"]}
+OLD_CALLERS_DEB = {"Breaks": [", ".join(f"{n} (<< {WRITER_CALLER_SINCE}~)" for n in WRITER_CALLERS)]}
+OLD_CALLERS_RPM = {"Conflicts": [f"{n} < {WRITER_CALLER_SINCE}" for n in WRITER_CALLERS]}
+
+
+def refuses_old_callers(forms, field, value):
+    """True when a relation field is the writer package's refusal of its older callers, in exactly the declared form.
+    PRE: forms is OLD_CALLERS_DEB or OLD_CALLERS_RPM, field a relation field's name, value its text.
+    POST: True for a line of forms[field], byte for byte but for the space around it; False for any other relation."""
+    assert forms in (OLD_CALLERS_DEB, OLD_CALLERS_RPM) and isinstance(value, str), "the forms of one format and a field's text"
+    found = value.strip() in forms.get(field, [])
+    assert not found or WRITER_CALLER_SINCE in value, "a refused caller is bounded by the first version that passes the words"
+    return found
+
+
 ARCH_CLASSES = os.path.join("packaging", "arch-classes")
 RELEASE_ARCHES = os.path.join("packaging", "release-arches")
 QUALIFICATION = os.path.join("usr", "share", "omx", "qualification")
@@ -225,6 +251,11 @@ def spec_release(root):
     return m.group(1) if m else None
 
 
+# owner 2026-12-21: the Release is the house standard form, as every OpenMixer spec has it: the build number a
+# republish defines (rpmbuild --define "omx_build <n>", the shared build-rpm.sh), else 1. The date stamp of #81 is gone.
+RELEASE_FORM = "%{?omx_build}%{!?omx_build:1}%{?dist}"
+
+
 class ImportRefused(Refused):
     def __init__(self, name, msg):
         super().__init__(f"import: {name}: {msg}")
@@ -309,11 +340,24 @@ def control_stanzas(root):
     return [dict(re.findall(r"^([A-Za-z-]+): *(.*)$", s, re.M)) for s in read(root, "debian", "control").strip().split("\n\n")]
 
 
+def rpm_package(spec, name):
+    """The preamble of one subpackage of a spec, and the spec without it.
+    PRE: spec is a spec's text, name a subpackage named by `%package -n`.
+    POST: the text between its %package line and the next section, and every other byte of the spec; ("", spec) when the
+    spec has no such subpackage."""
+    assert isinstance(spec, str) and name, "a spec's text and a package's name"
+    m = re.search(rf"^%package +-n +{re.escape(name)}\n(.*?)(?=^%[a-z]+\b|\Z)", spec, re.M | re.S)
+    text, rest = (m.group(1), spec[:m.start(1)] + spec[m.end(1):]) if m else ("", spec)
+    assert len(text) + len(rest) == len(spec), "no byte of the spec is lost"
+    return text, rest
+
+
 def problems(root):
     """What keeps the tree's one records package from carrying its sets.
     PRE: root is a checkout of this tree (an unreadable packaging/arch-classes or release-arches is one problem).
     POST: one line per problem, naming the file and the rule; an empty list is a tree whose package, architectures and
-    sets agree, with no relation but the records package's upgrade path."""
+    sets agree, with no relation but the records package's upgrade path and the writer's refusal of its older callers,
+    which is there."""
     assert os.path.isdir(root), "root is a checkout of this tree"
     out = []
     try:
@@ -332,9 +376,13 @@ def problems(root):
         s = dict(re.findall(r"^([A-Za-z-]+): *(.*)$", stanza, re.M))
         for field in ("Provides", "Replaces", "Breaks", "Conflicts"):
             values = re.findall(rf"^{field}: *(.*?) *$", stanza, re.M)
-            if any(not (s.get("Package") == PACKAGE and upgrade_path(UPGRADE_PATH_DEB, field, v)) for v in values):
+            if any(not (s.get("Package") == PACKAGE and upgrade_path(UPGRADE_PATH_DEB, field, v)
+                        or s.get("Package") == WRITER and refuses_old_callers(OLD_CALLERS_DEB, field, v)) for v in values):
                 out.append(f"debian/control: {s.get('Package', 'the source')}: {field} is a relation; the packages of this source "
                            "carry none (the older names are pruned from the channel)")
+        for field, values in OLD_CALLERS_DEB.items() if s.get("Package") == WRITER else ():
+            if s.get(field) not in values:
+                out.append(f"debian/control: {WRITER}: no {field}: {values[0]}; an older caller's put is refused at every plugin")
     binaries = [s for s in control_stanzas(root) if "Package" in s]
     names = [s["Package"] for s in binaries]
     if names != DEB_PACKAGES:
@@ -354,8 +402,14 @@ def problems(root):
         spec = read(root, SPEC)
     except OSError:
         return out + [f"{SPEC}: missing"]
+    writer, others = rpm_package(spec, WRITER)
+    for field, values in OLD_CALLERS_RPM.items():
+        for v in values:
+            if f"{field}: {v}" not in writer.split("\n"):
+                out.append(f"{SPEC}: {WRITER}: no {field}: {v}; an older caller's put is refused at every plugin")
     for field in ("Provides", "Obsoletes", "Conflicts"):
-        if any(not upgrade_path(UPGRADE_PATH_RPM, field, v) for v in re.findall(rf"^{field}: *(.*?) *$", spec, re.M)):
+        if any(not upgrade_path(UPGRADE_PATH_RPM, field, v) for v in re.findall(rf"^{field}: *(.*?) *$", others, re.M)) \
+                or any(not refuses_old_callers(OLD_CALLERS_RPM, field, v) for v in re.findall(rf"^{field}: *(.*?) *$", writer, re.M)):
             out.append(f"{SPEC}: {field}: is a relation; the packages of this source carry none (the older names are pruned from the channel)")
     if not re.search(rf"^Name: *{re.escape(PACKAGE)}$", spec, re.M):
         out.append(f"{SPEC}: Name is not {PACKAGE}")
@@ -386,12 +440,12 @@ def problems(root):
     deb, rpm = changelog_version(root), spec_version(root)
     if not deb or not rpm or deb != rpm:
         out.append(f"debian/changelog is {deb} but the spec is {rpm}; a tag must equal both")
-    # owner 2026-11-24 (#81): the version is 0.MAJOR.MINOR, the date stamp is the Release, never the version
+    # owner 2026-11-24 (#81): the version is 0.MAJOR.MINOR, never a date
     if rpm and not re.fullmatch(r"0\.\d+\.\d+", rpm):
-        out.append(f"{SPEC}: Version {rpm} is not 0.MAJOR.MINOR; the date stamp YYYYMMDDXX goes in the Release")
+        out.append(f"{SPEC}: Version {rpm} is not 0.MAJOR.MINOR; a date is no part of the version")
     rel = spec_release(root)
-    if not rel or not re.fullmatch(r"\d{10}%\{\?dist\}", rel):
-        out.append(f"{SPEC}: Release {rel} is not YYYYMMDDXX%{{?dist}}, the date and the day's serial")
+    if rel != RELEASE_FORM:
+        out.append(f"{SPEC}: Release {rel} is not {RELEASE_FORM}, the build number or else 1 (owner 2026-12-21)")
     assert all(isinstance(p, str) and p for p in out), "each problem is one line"
     return out
 

@@ -14,6 +14,7 @@ libplugin-qualification-db.so.0 libplugin-qualification-db0 #MINVER#
  pqdb_open@Base 0.1.0
  pqdb_open_at@Base 0.1.0
  pqdb_open_at_search@Base 0.1.7
+ pqdb_own_chain_of@Base 0.2.2
  pqdb_pin_of@Base 0.1.5
  pqdb_put@Base 0.1.15
  pqdb_put_base@Base 0.1.15

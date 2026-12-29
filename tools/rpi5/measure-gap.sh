@@ -12,7 +12,7 @@
 # $H (default /root/rpi5-fill) holds lv2-bundles.txt and clap-files.txt, one path a line (coverage-gap.py --list names
 # the plugins; their bundles and files are what is measured). The lock is the Pi's /root/pi-busy. The result,
 # $H/grid/b48000-256/qualification and $H/grid/meta, is packaged by tools/rpi5/package-cells.sh <grid> <version>
-# <release> <set>-multi, then split per cell by tools/rpi5/split-cells.py convert (the multi set moved out of
+# <set>-multi, then split per cell by tools/rpi5/split-cells.py convert (the multi set moved out of
 # records/ first, or verify counts it).
 set -u
 H=${H:-/root/rpi5-fill}; OUT=$H/grid; Q=$OUT/b48000-256/qualification; ST=$OUT/stamps

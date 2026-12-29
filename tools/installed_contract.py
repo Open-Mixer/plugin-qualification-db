@@ -7,7 +7,7 @@ their owners, so this repository's CI waits on no owner's tree and builds no rel
 Each domain is `<domain>/<domain>.json` of the first directory that holds it: OMX_CONTRACT_PATH (a ':' list), else the
 contract directory omx-contract-domain names (pkg-config --variable=contractdir omx-contract-domain), else
 /usr/share/omx-contract/contract.d. The packages that ship them are DOMAIN_PACKAGE's and HOSTING_PACKAGE, the
-BuildRequires of packaging/plugin-qualification-records.spec. A domain found nowhere skips the test, naming the package
+BuildRequires of packaging/plugin-qualification-db-base.spec. A domain found nowhere skips the test, naming the package
 to install. The writer and the base build read no variable of this module.
 """
 import json
@@ -17,9 +17,9 @@ import subprocess
 import tempfile
 import unittest
 
-# qualification ships in plugin-hostd-contract until plugin-qualification-contract is served; CI installs each domain by
-# its file (check.yml), so this map only names the package a skip asks for
-DOMAIN_PACKAGE = {"qualification": "plugin-qualification-contract", "machine": "plugin-hostd-contract",
+# the package that ships each domain: the one a skip asks for, and the one both builds require (tools/test_records_db.py
+# holds them to this map); CI installs each domain by its file (check.yml)
+DOMAIN_PACKAGE = {"qualification": "plugin-qualification-contract", "machine": "plugin-qualification-contract",
                   "probe": "plugin-hostd-protocol-contract", "plugin-db": "plugin-db-contract"}
 HOSTING, HOSTING_PACKAGE = "hosting", "omx-clap-contract"
 INSTALLED_CONTRACT_DIR = "/usr/share/omx-contract/contract.d"

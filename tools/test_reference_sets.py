@@ -120,8 +120,11 @@ class ReferenceSets(unittest.TestCase):
         records at these cells are retired beside them (owner 2026-11-30, per plugin and cell)."""
         rpi5 = os.path.join(ROOT, "records", "rpi5")
         self.assertEqual(sorted(os.listdir(rpi5)),
-                         ["zynthian-vangelis-48000-256", "zynthian-vangelis-96000-256", "zynthian-vangelis-grid-48000-128",
-                          "zynthian-vangelis-grid-48000-256", "zynthian-vangelis-grid-96000-256"])
+                         ["zynthian-vangelis-48000-256", "zynthian-vangelis-96000-256",
+                          # the Raspberry Pi fill of the plugins no record covered, one set per cell
+                          "zynthian-vangelis-fill-1220-48000-128", "zynthian-vangelis-fill-1220-48000-256",
+                          "zynthian-vangelis-fill-1220-96000-256",
+                          "zynthian-vangelis-grid-48000-128", "zynthian-vangelis-grid-48000-256", "zynthian-vangelis-grid-96000-256"])
         for name, rate in (("zynthian-vangelis-48000-256", 48000), ("zynthian-vangelis-96000-256", 96000)):
             d = os.path.join(rpi5, name)
             with open(os.path.join(d, "provenance.json"), encoding="utf-8") as f:

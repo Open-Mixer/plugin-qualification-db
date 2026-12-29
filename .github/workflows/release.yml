@@ -90,7 +90,7 @@ jobs:
       # Debian is trixie only (owner ruling 2026-11-28); ZynthianOS Vangelis is trixie
       suite-matrix: '["trixie"]'
       arch-matrix: ${{ needs.plan.outputs.deb-arches }}
-      # the cycle with plugin-hostd, as the rpm job below says: no bootstrap, the wave's channel serves plugin-hostd-contract
+      # no bootstrap, as the rpm job below says: the wave's channel serves plugin-qualification-contract and plugin-hostd-dev
     secrets: inherit
 
   # The arm64 package installed where it is used: arm64 Debian trixie with plugin-qualify from the channel and
@@ -177,12 +177,11 @@ jobs:
       needs-mod-host: false
       # the reader's BuildRequires libomx-contract-domain-devel comes from the channel
       channel-deps: true
-      # the real build cycle with plugin-hostd: plugin-hostd builds on this reader,
-      # and the base database's words are checked against plugin-hostd's domains (BuildRequires plugin-hostd-contract).
-      # The wave cuts the cycle by its order: plugin-hostd's line publishes plugin-hostd-contract into the wave's devel
-      # channel before this repository's line, and a merge to devel reads that channel (devel-channel above). No
-      # bootstrap: a bootstrap of a pinned plugin-hostd commit installed that commit's plugin-hostd-contract (0.22.0,
-      # @commandline) over the wave's 0.22.5, whose qualification domain 0.1.2 the records' words need.
+      # no bootstrap: the wave's order publishes the words the base database is checked against
+      # (plugin-qualification-contract) and the interface the reader implements (plugin-hostd-devel) into its devel channel
+      # before this repository's line, and a merge to devel reads that channel (devel-channel above). A bootstrap of a
+      # pinned commit once installed that commit's contract package (0.22.0, @commandline) over the wave's 0.22.5, whose
+      # words the records need.
     secrets: inherit
 
   # The x86_64 RPM installed where it is used, each set in turn, in each Fedora cell check-matrix names, with plugin-qualify and the

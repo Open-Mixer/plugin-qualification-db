@@ -26,6 +26,15 @@ rows=$(grep -c '^    { "' "$work/b/pqdb_words.h")
 [ "$rows" = "$want" ] && ok "build/pqdb_words.h has one row per column ($want)" || bad "build/pqdb_words.h has $rows rows, the file $want"
 grep -q '{ "hosting", "HOSTING_\*CODES" }' "$work/b/pqdb_words.h" && ok "a wildcard item is carried verbatim" || bad "the wildcard item HOSTING_*CODES is not in the header"
 
+# one list of domains: the C writer's domains are the file's, rendered, as the module derives its DOMAINS
+want_doms=$(python3 -I -c "
+import sys; sys.dont_write_bytecode = True; sys.path.insert(0, '$here/tools')
+import qualification_db as q; print(' '.join(q.DOMAINS))")
+got_doms=$(sed -n 's/^static const char \*const DOMAINS\[\] = { \(.*\) };$/\1/p' "$work/b/pqdb_words.h" | tr -d '",')
+[ -n "$got_doms" ] && [ "$got_doms" = "$want_doms" ] && ok "build/pqdb_words.h's DOMAINS is the module's ($want_doms)" \
+  || bad "build/pqdb_words.h's DOMAINS is '$got_doms', the module's '$want_doms'"
+grep -q 'DOMAINS\[\] = {' "$here/src/pqdb_write.c" && bad "src/pqdb_write.c declares its own DOMAINS list" || ok "src/pqdb_write.c holds no list of domains of its own"
+
 # sabotage: a line with two fields only, in a copy of the file
 mkdir -p "$work/bad/schema"; cp "$here/Makefile" "$work/bad/"
 { cat "$tsv"; printf 'plugin\tformat\n'; } > "$work/bad/schema/word-columns.tsv"
