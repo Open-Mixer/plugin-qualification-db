@@ -81,6 +81,13 @@ def marks(i):
     return ("quick", 1) if i % 3 == 0 else ("full", 0)
 
 
+PACKAGE = {"format": "rpm", "name": "lsp-plugins-lv2", "version": "1.2.23", "release": "1.fc45", "distro": "fc45", "arch": "x86_64"}
+# what the i-th put says of the binary's package: nothing, no package owns it, a package, one whose manager states only its name
+PACKAGES = ({}, {"package": None}, {"package": PACKAGE}, {"package": {**PACKAGE, "release": None, "distro": None, "arch": None}})
+# a package both writers refuse: a part left out, a part unknown, a null where a name is owed, no object
+BAD_PACKAGES = ({k: v for k, v in PACKAGE.items() if k != "arch"}, {**PACKAGE, "epoch": "1"}, {**PACKAGE, "name": None}, "lsp-plugins")
+
+
 def feed(cmd, cdir, cls, setdir, work):
     files = sorted((f for f in os.listdir(setdir) if f.endswith(SUFFIX)), key=os.fsencode)
     pyroot, croot = os.path.join(work, "py"), os.path.join(work, "c")
@@ -92,12 +99,21 @@ def feed(cmd, cdir, cls, setdir, work):
         depth, under_load = marks(i)
         offer = f[: -len(SUFFIX)].rpartition(".")[2]
         with open(os.path.join(setdir, f), "rb") as fh:
-            data = fh.read()
-        rec = json.loads(data)
+            rec = json.load(fh)
+        put_args = ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", depth, "--under-load", str(under_load),
+                    "--root", croot, "--contract-dir", cdir]
+        for bad in BAD_PACKAGES if i == 0 else ():
+            br = {**rec, "package": bad}
+            pr = py_refusal(lambda: q.put(br, scope="user", offer=offer, host_class=cls, depth=depth, under_load=under_load,
+                                          contract_dir=cdir, root=pyroot))
+            cr = c_refusal(*c_run(cmd, put_args, json.dumps(br).encode()))
+            if pr is None or pr != cr:
+                return f"{cls}/{f}: package {bad!r}: python refused {pr}, c {cr}"
+        rec.update(PACKAGES[i % len(PACKAGES)])
+        data = json.dumps(rec).encode()
         pr = py_refusal(lambda: q.put(rec, scope="user", offer=offer, host_class=cls, depth=depth, under_load=under_load,
                                       contract_dir=cdir, root=pyroot))
-        cr = c_refusal(*c_run(cmd, ["put", "--scope", "user", "--offer", offer, "--host-class", cls, "--depth", depth,
-                                    "--under-load", str(under_load), "--root", croot, "--contract-dir", cdir], data))
+        cr = c_refusal(*c_run(cmd, put_args, data))
         if pr != cr:
             return f"{cls}/{f}: python refused {pr}, c {cr}"
         if pr is None:

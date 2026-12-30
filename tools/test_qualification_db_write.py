@@ -202,6 +202,30 @@ class Columns(Layer):
         self.assertNotIn("hostExtensions", self.put_back(self.edited(lambda r: r.pop("hostExtensions", None))))
         self.assertEqual(self.rows("SELECT host_extensions FROM record"), [(None,)])
 
+    PACKAGE = {"format": "rpm", "name": "lsp-plugins-clap", "version": "1.2.23", "release": "1.fc45", "distro": "fc45", "arch": "x86_64"}
+    PACKAGE_ROW = "SELECT pkg_format, pkg_name, pkg_version, pkg_release, pkg_distro, pkg_arch FROM record"
+
+    def test_the_package_of_a_record_round_trips(self):
+        self.assertEqual(self.put_back(self.edited(lambda r: r.update(package=self.PACKAGE)))["package"], self.PACKAGE)
+        self.assertEqual(self.rows(self.PACKAGE_ROW), [tuple(self.PACKAGE.values())])
+
+    def test_a_part_the_package_manager_does_not_state_stays_null(self):
+        package = {**self.PACKAGE, "release": None, "distro": None, "arch": None}
+        self.assertEqual(self.put_back(self.edited(lambda r: r.update(package=package)))["package"], package)
+
+    def test_a_binary_no_package_owns_is_stored_without_one(self):
+        self.put(self.edited(lambda r: r.update(package=None)))
+        self.assertNotIn("package", self.export())
+        self.assertEqual(self.rows(self.PACKAGE_ROW), [(None,) * 6])
+
+    def test_a_package_that_is_not_whole_is_refused(self):
+        short = {k: v for k, v in self.PACKAGE.items() if k != "arch"}
+        self.refused("field-absent", "package", "arch", rec=self.edited(lambda r: r.update(package=short)))
+        self.refused("field-unmapped", "package", "epoch", rec=self.edited(lambda r: r.update(package={**self.PACKAGE, "epoch": "1"})))
+        for name, bad in (("name", {**self.PACKAGE, "name": None}), ("package", "lsp-plugins")):
+            with self.assertRaises(q.Refusal, msg=name):
+                self.put(self.edited(lambda r: r.update(package=bad)))
+
     def test_24_an_lv2_record_has_none(self):
         rec, offer, cls = first_record(LV2, lambda r: r["plugin"]["format"] == "lv2")
         self.put(rec, offer=offer, cls=cls)

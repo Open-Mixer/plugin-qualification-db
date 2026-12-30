@@ -474,7 +474,7 @@ struct node {
     int kind, req;
     const char *table, *col;       /* a leaf's (or a Present's) column */
     char vk;                       /* a leaf's kind: t text, i int, r real, b bool */
-    int nullable;                  /* a JSON null is a value, stored NULL */
+    int nullable;                  /* a leaf: a JSON null is a value, stored NULL; an object: null is absent */
     int schemes;                   /* the column holds a scheme of plugin-db's pin.h */
     const field *fields;           /* an object's fields; a map's named values */
     const node *item;              /* an array's element */
@@ -494,6 +494,7 @@ struct node {
 #define O(t, c, k) (&(const node){ .kind = N_LEAF, .req = 0, .table = t, .col = c, .vk = k })
 #define SENTENCE (&(const node){ .kind = N_SENTENCE })
 #define OBJ(r, ...) (&(const node){ .kind = N_OBJ, .req = r, .fields = FIELDS(__VA_ARGS__) })
+#define OBJ_OR_NULL(...) (&(const node){ .kind = N_OBJ, .req = 0, .nullable = 1, .fields = FIELDS(__VA_ARGS__) })
 #define ARRAY(...) (&(const node){ .kind = N_ARR, __VA_ARGS__ })
 #define MAP(...) (&(const node){ .kind = N_MAP, __VA_ARGS__ })
 
@@ -970,9 +971,17 @@ static int em_map(emitter *em, const node *n, const jv *v, rscope *s, const char
     return 0;
 }
 
+/** One object of named fields into the rows of its scope.
+ * PRE: em, the object node n with its fields, the value v, the scope s and the object's place path are given (checked).
+ * POST: 0 after every field of v is stored (checked: v has fields and em memory), or, no row changed, for a null v of a
+ *       nullable n; W_REFUSED with the refusal's word and place: field-type, empty-object, field-unmapped, field-absent, a
+ *       field's own, or out-of-memory. */
 static int em_obj(emitter *em, const node *n, const jv *v, rscope *s, const char *path)
 {
+    OMXC_PRE(em && n && n->fields && v && s && path);
     char p[512];
+    if (v->t == 'n' && n->nullable)
+        return 0;
     if (v->t != 'o')
         return em_refuse(em, "field-type", path, "expected an object");
     if (!v->n)
@@ -1000,6 +1009,7 @@ static int em_obj(emitter *em, const node *n, const jv *v, rscope *s, const char
                 return W_REFUSED;
         }
     }
+    OMXC_POST(v->n > 0 && !em->oom);
     return 0;
 }
 

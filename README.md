@@ -183,9 +183,9 @@ are the bytes the device wrote.
 
 ### The store form (rpi5)
 
-A `plugin-qualify --out` record is not the record the base loads under user_version 7 (issue #17): it has no `run`, no
-`notMeasured` when nothing was left out, `"package": null` for a binary no package owns, and `package` and
-`resourceHints`, which the store holds no column for yet. The rpi5 path writes the store form:
+A `plugin-qualify --out` record is not the record the base loads (issue #17): it has no `run`, no `notMeasured` when
+nothing was left out, and it can hold `resourceHints`, which the store holds no column for. Its `package` the store
+takes, `null` for a binary no package owns; the sets of `records/` still carry it in the side file. The rpi5 path writes the store form:
 `tools/rpi5/package-cells.sh <grid> <version> <set>-multi` packages the device's grid (the run's own
 `meta/provenance.json`, when it wrote one, laid over the template), `tools/rpi5/split-cells.py convert` writes one set a
 cell in the store form (`tools/store_form.py`: `run` and `notMeasured` as plugin-qualify's storedForm and judge derive

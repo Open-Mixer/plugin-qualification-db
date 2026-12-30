@@ -10,12 +10,12 @@ nothing out; `--out` writes it only when it is not empty) and `run` = {id: the p
 not-measured when the probe ended ok). This module makes the same two, from the record and its probe output alone. A
 record that already holds `run` or `notMeasured` keeps its own.
 
-Three more things in a `--out` record the store refuses:
+Three more fields of a `--out` record leave it:
 - `"package": null`: packageOwnerOf answers null for a binary no package owns, and the builder tests for undefined
   only. Null means absent: the field is left out.
-- `package` (an object) and `resourceHints`: the store's record map holds no column for either today (the record
-  table's pkg_* columns exist at user_version 7 and the writer does not fill them; the resource-hint words are not
-  published). Each is moved, as the device wrote it, into <name>.pending.json beside the record, a JSON object of those
+- `package` (an object) and `resourceHints`: the store holds no column for resourceHints (its words are not published).
+  It takes `package`, but the sets of records/ carry both beside their records until their side files are folded back.
+  Each is moved, as the device wrote it, into <name>.pending.json beside the record, a JSON object of those
   fields alone, in the record's own text form; it waits there for the store to take it. Nothing else moves.
 
 And in a set's provenance: `settings` holds only the words of QUALIFICATION_SYNC_SETTINGS (plugin-qualify-sync's setting

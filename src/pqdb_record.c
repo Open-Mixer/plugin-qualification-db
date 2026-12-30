@@ -190,9 +190,21 @@ static int null_of(sqlite3_stmt *st, const char *col, buf *b)
 }
 #define ANCHOR(st, col, b) (null_of(st, col, b) ? -1 : 1)
 /* kinds: T text, I integer, R real (as Python writes a float), N number (as JSON.stringify writes it), B boolean (the columns of section 3.3 by the Python description's kinds) */
+/** One column as one JSON field.
+ * PRE: b, st standing on a row, jk and col are given (checked); kind is one of the letters above.
+ * POST: "jk":value is appended for a value (checked: b grew, or is out of memory); a NULL appends nothing, or "jk":null for
+ *       kind Z; a column st does not have is named in b->bad, a number that is not finite in b->nonfinite, and nothing is
+ *       appended. */
 static void leaf(buf *b, sqlite3_stmt *st, const char *jk, const char *col, char kind)
 {
+    OMXC_PRE(b && st && jk && col);
     int i = ci(st, col, b);
+    const size_t before = b->n;
+    if (i >= 0 && kind == 'Z' && sqlite3_column_type(st, i) == SQLITE_NULL) {   /* a text whose null is a value */
+        key(b, jk);
+        bs(b, "null");
+        return;
+    }
     if (i < 0 || sqlite3_column_type(st, i) == SQLITE_NULL)
         return;
     if ((kind == 'R' || kind == 'N') && !isfinite(sqlite3_column_double(st, i))) {   /* JSON has no Infinity: refused by name */
@@ -207,6 +219,7 @@ static void leaf(buf *b, sqlite3_stmt *st, const char *jk, const char *col, char
     case 'B': bs(b, sqlite3_column_int64(st, i) ? "true" : "false"); break;
     default: jstr(b, (const char *)sqlite3_column_text(st, i));
     }
+    OMXC_POST(b->oom || b->n > before);
 }
 typedef struct { const char *jk, *col; char kind; } leafdef;
 static void leaves(buf *b, sqlite3_stmt *st, const leafdef *d, size_t n)
@@ -399,6 +412,8 @@ static void record(buf *b, ctx *c, sqlite3_stmt *r)
     leaf(b, r, "testedVersion", "tested_version", 'T');
     if (!null_of(r, "host_extensions", b))
         strings(b, c, "hostExtensions", 1, "SELECT extension FROM record_extension WHERE record_id = ?1 ORDER BY ord", 1, rid, 0);
+    OBJ(b, "package", ANCHOR(r, "pkg_format", b), LEAVES(b, r, { "format", "pkg_format", 'T' }, { "name", "pkg_name", 'T' },
+        { "version", "pkg_version", 'T' }, { "release", "pkg_release", 'Z' }, { "distro", "pkg_distro", 'Z' }, { "arch", "pkg_arch", 'Z' }));
     leaf(b, r, "measuredAt", "measured_at", 'T');
     leaf(b, r, "latencyLineMs", "latency_line_ms", 'N');
     leaf(b, r, "rules", "rules", 'T');

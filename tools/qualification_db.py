@@ -96,8 +96,16 @@ class Sentence:
 
 
 class Obj:
-    def __init__(self, fields, req=False, anchor=None):
-        self.fields, self.req, self.anchor = fields, req, anchor
+    """An object of named fields. `anchor` (table, column): the object is exported when that column holds a value, whatever
+    its fields hold. `nullable`: a JSON null says what an absent object says, its columns stay NULL and it is exported absent
+    (the package of a binary no package owns)."""
+
+    def __init__(self, fields, req=False, anchor=None, nullable=False):
+        """PRE: fields a dict of name -> node; anchor None or (table, column); not both req and nullable.
+        POST: the node holds the four as given."""
+        assert not (req and nullable), "a required object is never null"
+        self.fields, self.req, self.anchor, self.nullable = fields, req, anchor, nullable
+        assert self.nullable is nullable and not (self.req and self.nullable), self.fields
 
 
 class Arr:
@@ -252,6 +260,13 @@ def _record():
         }, req=True),
         "hostExtensions": Arr("record_extension", Leaf("record_extension", "extension", "text", True),
                               flag=(r, "host_extensions")),
+        # the package that owned the binary: a part its manager does not state is null, never guessed
+        "package": Obj({
+            "format": L(r, "pkg_format"), "name": L(r, "pkg_name"), "version": L(r, "pkg_version"),
+            "release": Leaf(r, "pkg_release", req=True, nullable=True),
+            "distro": Leaf(r, "pkg_distro", req=True, nullable=True),
+            "arch": Leaf(r, "pkg_arch", req=True, nullable=True),
+        }, anchor=(r, "pkg_format"), nullable=True),
         "testedVersion": O(r, "tested_version"),
         "measuredAt": L(r, "measured_at"),
         "latencyLineMs": O(r, "latency_line_ms", "real"),
@@ -680,6 +695,14 @@ class Emitter:
         return self.leaf(node, v, scope, path)
 
     def obj(self, node, v, scope, path, extra=()):
+        """One object of named fields into the rows of its scope.
+
+        PRE: node an Obj; path the object's place in the record; extra the names the caller stores itself.
+        POST: every mapped field of v is stored, or v is None and node nullable and no row changed; Refusal by name for
+        no object, an empty one, a field no column holds and a required field that is absent."""
+        assert isinstance(node, Obj), node
+        if v is None and node.nullable:
+            return
         if not isinstance(v, dict):
             self.refuse("field-type", path, "expected an object")
         if not v:
@@ -695,6 +718,7 @@ class Emitter:
                     self.refuse("field-absent", f"{path}.{k}" if path else k, "a required field is absent")
                 if isinstance(child, Map) and child.flag:
                     scope.rows[child.flag[0]][child.flag[1]] = 0
+        assert all(k in v for k, child in node.fields.items() if child.req), path
 
     def arr(self, node, v, scope, path):
         if not isinstance(v, list):

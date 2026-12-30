@@ -150,6 +150,7 @@ check: $(BUILD)/test_reader $(BUILD)/plugin-qualification-db $(BUILD)/shim.so $(
 	sh test/test_check_shim.sh $(CC)
 	python3 test/test_writer.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR) $(abspath $(BUILD)/shim.so)
 	python3 test/test_writer_parity.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR)
+	python3 test/test_package_round_trip.py $(BUILD)/plugin-qualification-db $(CONTRACTDIR)
 	sh test/test_rehash.sh $(BUILD)/test_reader $(CONTRACTDIR) $(BUILD)/pin_digest
 	PDQ_PIN_DIGEST=$(abspath $(BUILD)/pin_digest) python3 tools/test-elf-load-records.py
 	sh test/test_nm.sh $(BUILD)/$(SONAME)

@@ -19,8 +19,8 @@ Without arguments every set under records/ is checked. A set passes when:
   comparison-summary.json, a publishable plugin-qualify.comparison-summary/1 of exactly those records, in which mod-host
   and jalv ran: a comparison without its references is never shipped;
 - every *.pending.json is the side file of a record beside it (<name>.pending.json of <name>.qualification.json): a
-  non-empty object of the fields the store holds no column for yet (PENDING_FIELDS, package and
-  resourceHints), moved out of the record as the device wrote them (issue #17);
+  non-empty object of the fields that wait beside the record (PENDING_FIELDS: package, and
+  resourceHints, which the store holds no column for), moved out of the record as the device wrote them (issue #17);
 - nothing else is in the directory (no *.unmeasured.json: an unmeasured record never applies);
 - it is no dry run and not the console key (issue #5's ruling): a set named dry-*, a provenance source naming a
   records/*/dry-* branch, a clap_path or lv2_path setting under /work/dry/, or a record whose binary or a file of its
@@ -43,7 +43,7 @@ import sys
 RECORD = ".qualification.json"
 PROBE = ".probe.json"
 # the side file of a record (tools/store_form.py, issue #17): <name>.pending.json beside <name>.qualification.json, the
-# record fields the store holds no column for yet, as the device wrote them; this list is the one store_form reads
+# record fields that wait beside it, as the device wrote them; this list is the one store_form reads
 PENDING = ".pending.json"
 PENDING_FIELDS = ("package", "resourceHints")
 PROVENANCE_SCHEMA = "plugin-qualify.distributed-provenance/1"

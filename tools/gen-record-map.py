@@ -103,7 +103,8 @@ def node(n, depth):
     elif isinstance(n, q.Sentence):
         out = "SENTENCE"
     elif isinstance(n, q.Obj):
-        out = f"OBJ({int(bool(n.req))},\n{fields(n.fields, depth)})"
+        head = "OBJ_OR_NULL(" if n.nullable else f"OBJ({int(bool(n.req))},"
+        out = f"{head}\n{fields(n.fields, depth)})"
     elif isinstance(n, q.Arr):
         a = [f".table = {c_str(n.table)}", f".by = {by_list(n.by)}"]
         a += [f".{k} = 1" for k, on in (("always", n.always), ("req", n.req), ("noord", not n.ord), ("single", n.single)) if on]

@@ -132,22 +132,19 @@ class FillRecordsLoad(unittest.TestCase):
         self.edit(dest, CELLS[0], "provenance.json", lambda p: p["settings"].update(tool="plugin-qualify --out <dir>"))
         self.refused("word-unknown", "settings.tool", "QUALIFICATION_SYNC_SETTINGS")
 
-    def test_arm_package_null_is_refused(self):
-        dest = produce(self.tmp.name)
-        self.edit(dest, CELLS[0], B_SYNTH, lambda r: r.update(package=None))
-        self.refused("field-unmapped", B_SYNTH, "package")
-
     def test_arm_resource_hints_are_refused(self):
         dest = produce(self.tmp.name)
         hints = jload(os.path.join(dest, f"{BASE}-{CELLS[0]}", BALANCER_PENDING))["resourceHints"]
         self.edit(dest, CELLS[0], BALANCER, lambda r: r.update(resourceHints=hints))
         self.refused("field-unmapped", BALANCER, "resourceHints")
 
-    def test_a_package_object_is_refused_too_so_it_waits_beside_the_record(self):
+    def test_the_store_takes_a_package_and_a_null_one(self):
         dest = produce(self.tmp.name)
         pkg = jload(os.path.join(dest, f"{BASE}-{CELLS[0]}", BALANCER_PENDING))["package"]
         self.edit(dest, CELLS[0], BALANCER, lambda r: r.update(package=pkg))
-        self.refused("field-unmapped", BALANCER, "package")
+        self.edit(dest, CELLS[0], B_SYNTH, lambda r: r.update(package=None))
+        rc, err = load(self.tmp.name)
+        self.assertEqual(rc, 0, err)
 
 
 class StoreForm(unittest.TestCase):

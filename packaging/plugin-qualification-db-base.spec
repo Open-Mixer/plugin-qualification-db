@@ -21,7 +21,7 @@
 %global qual_dir %{_datadir}/omx/qualification
 
 Name: plugin-qualification-db-base
-Version: 0.2.2
+Version: 0.2.3
 Release: %{?omx_build}%{!?omx_build:1}%{?dist}
 Summary: The qualification layer of plugin-db: records of OpenMixer plugin sets
 # the upgrade path from plugin-qualification-records (omx-contract docs/naming.md, rule 6): the bound is above every
@@ -222,6 +222,10 @@ done
 %{_mandir}/man1/plugin-qualification-db-write.1*
 
 %changelog
+* Wed Dec 30 2026 Pau Aliagas <linuxnow@gmail.com> - 0.2.3-1
+- The store takes the package a record names (record.package): records of
+  plugin-qualification 0.29 were refused with field-unmapped.
+
 * Wed Dec 23 2026 Pau Aliagas <linuxnow@gmail.com> - 0.2.2-1
 - The owner of the machine domain is plugin-qualification: no build needs
   plugin-hostd-contract.
